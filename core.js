@@ -96,7 +96,7 @@
     };
     // Los cargados como "en curso" no mueven caja: la plata salió antes de usar la app.
     db.prestamos.filter(p => !p.anulado && !p.historico).forEach(p =>
-      movs.push({ fecha: p.fecha, concepto: (p.producto ? 'Compra de ' + p.producto + ', venta' : 'Préstamo') + ' N.º ' + p.numero + de(p.id), importe: -(p.capital - p.gastos) }));
+      movs.push({ fecha: p.fecha, concepto: (p.producto ? 'Compra de ' + p.producto + ', venta' : 'Préstamo') + de(p.id), importe: -(p.capital - p.gastos) }));
     db.pagos.filter(p => !p.anulado).forEach(p =>
       movs.push({ fecha: p.fecha, concepto: 'Cobro, recibo ' + p.numero + de(p.prestamoId), importe: p.importe + (p.recargo || 0) }));
     db.movimientos.forEach(m => movs.push({ ...m }));
@@ -187,20 +187,41 @@
   // Dirección del script de Google. Al estar acá, el link del formulario solo lleva el código.
   const GOOGLE = 'https://script.google.com/macros/s/AKfycbx_Z6-bWBM720xnXGLLhKf7LKfUjYu6lGSc6L53EJXC626RpQEz9Tmt6HNnPphK3SLKcw/exec';
 
-  // PDF A4 sin librerías: encabezado, importe destacado y filas [izquierda, derecha].
-  function pdf({ titulo, subtitulo, destacado, filas, firma }) {
+  // PDF A4 sin librerías, con forma de comprobante de app de pagos: tarjeta, importe grande y filas.
+  // filas: [rótulo, valor, color]. Con muchas filas van en una línea cada una y en varias páginas.
+  function pdf({ titulo, subtitulo, destacado, nombre, filas, icono, firma }) {
     // Las fuentes básicas de PDF usan Latin-1: un carácter es un byte.
     const limpio = s => String(s).replace(/\u00a0|\u202f/g, ' ').replace(/[^\x20-\x7e\xa1-\xff]/g, '?').replace(/[\\()]/g, '\\$&');
-    const txt = (x, y, s, tam = 12, negrita = false, color = '0.08 0.13 0.11') => `BT /F${negrita ? 2 : 1} ${tam} Tf ${color} rg ${x} ${y} Td (${limpio(s)}) Tj ET\n`;
+    const TINTA = '0.08 0.13 0.11', GRIS = '0.37 0.42 0.39', VERDE = '0.059 0.239 0.188';
+    const txt = (x, y, s, tam = 12, negrita = false, color = TINTA) => `BT /F${negrita ? 2 : 1} ${tam} Tf ${color} rg ${x} ${y} Td (${limpio(s)}) Tj ET\n`;
+    const caja = (x, y, w, h, r, color) => {
+      const k = r * 0.55;
+      return `${color} rg ${x + r} ${y} m ${x + w - r} ${y} l ${x + w - r + k} ${y} ${x + w} ${y + r - k} ${x + w} ${y + r} c ${x + w} ${y + h - r} l ${x + w} ${y + h - r + k} ${x + w - r + k} ${y + h} ${x + w - r} ${y + h} c ${x + r} ${y + h} l ${x + r - k} ${y + h} ${x} ${y + h - r + k} ${x} ${y + h - r} c ${x} ${y + r} l ${x} ${y + r - k} ${x + r - k} ${y} ${x + r} ${y} c f\n`;
+    };
+    const linea = y => `0.9 0.9 0.9 RG 1 w 109 ${y} m 486 ${y} l S\n`;
+    const fondo = () => `0.94 0.94 0.93 rg 0 0 595 842 re f\n` + caja(77, 50, 441, 742, 16, '1 1 1');
+    const compacto = filas.length > 8;
     const paginas = [];
-    let pag = `0.059 0.239 0.188 rg 0 752 595 90 re f\n` + txt(50, 800, 'Mis Préstamos', 20, true, '1 1 1') + txt(50, 776, `${titulo} · ${subtitulo}`, 12, false, '1 1 1'), y = 710;
-    if (destacado) { pag += txt(50, y, destacado[0], 11, false, '0.37 0.42 0.39') + txt(50, y - 34, destacado[1], 30, true); y -= 80; }
-    for (const [a, b] of filas) {
-      if (y < 110) { paginas.push(pag); pag = ''; y = 790; }
-      pag += txt(50, y, a) + txt(300, y, b, 12, true) + `0.89 0.88 0.83 RG 50 ${y - 8} m 545 ${y - 8} l S\n`;
-      y -= 26;
+    let pag = fondo() + caja(77, 724, 441, 68, 16, VERDE) + `${VERDE} rg 77 724 441 20 re f\n` + txt(109, 752, 'Mis Préstamos', 18, true, '1 1 1');
+    // Círculo con tilde (pago recibido) o con signo pesos (cuota a pagar).
+    pag += caja(109, 660, 44, 44, 22, icono === 'ok' ? '0 0.6 0.35' : VERDE) +
+      (icono === 'ok' ? '1 1 1 RG 4 w 1 J 1 j 121 682 m 128 675 l 142 690 l S\n' : txt(124, 673, '$', 24, true, '1 1 1'));
+    pag += txt(167, 686, titulo, 15, true) + txt(167, 668, subtitulo, 11, false, GRIS);
+    let y = 626;
+    if (destacado) { pag += txt(109, y, destacado[0], 12, false, GRIS) + txt(109, y - 36, destacado[1], 34, true); y -= 64; }
+    if (nombre) { pag += txt(109, y, nombre, 16, true); y -= 20; }
+    pag += linea(y); y -= 28;
+    for (const [a, b, color] of filas) {
+      if (y < (firma ? 160 : 90)) { paginas.push(pag); pag = fondo(); y = 752; }
+      if (compacto) {
+        pag += txt(109, y, a, 11) + txt(370, y, b, 11, true, color) + linea(y - 9);
+        y -= 27;
+      } else {
+        pag += txt(109, y, a, 11, false, GRIS) + txt(109, y - 19, b, 15, true, color) + linea(y - 32);
+        y -= 54;
+      }
     }
-    if (firma) pag += `0.37 0.42 0.39 RG 350 60 m 545 60 l S\n` + txt(430, 45, 'Firma', 10);
+    if (firma) pag += `${GRIS} RG 1 w 300 105 m 486 105 l S\n` + txt(378, 90, 'Firma', 10, false, GRIS);
     paginas.push(pag);
     const fuente = n => `<< /Type /Font /Subtype /Type1 /BaseFont /${n} /Encoding /WinAnsiEncoding >>`;
     const obj = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${paginas.length} /Kids [${paginas.map((_, i) => `${5 + i * 2} 0 R`).join(' ')}] >>`,

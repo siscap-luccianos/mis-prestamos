@@ -44,15 +44,15 @@ function abrirEnlace(href) {
   a.click();
 }
 // Descarga directa, sin pasar por la impresora. En el celular además se puede compartir el archivo.
-function botonesPdf(nombre, datos) {
+function botonesPdf(nombre, datos, que = 'PDF') {
   const archivo = new File([Core.pdf(datos)], nombre, { type: 'application/pdf' });
   const bajar = document.createElement('a');
-  bajar.className = 'boton'; bajar.textContent = 'Descargar PDF'; bajar.download = nombre;
+  bajar.className = 'boton'; bajar.textContent = 'Descargar ' + que; bajar.download = nombre;
   bajar.href = URL.createObjectURL(archivo);
   $('#botones-pdf', dlg).append(bajar);
   if (navigator.canShare?.({ files: [archivo] })) {
     const compartir = document.createElement('button');
-    compartir.textContent = 'Compartir PDF';
+    compartir.textContent = 'Compartir ' + que;
     compartir.onclick = () => navigator.share({ files: [archivo] }).catch(e => { if (e.name !== 'AbortError') avisar('No se pudo compartir. Usá Descargar PDF.'); });
     $('#botones-pdf', dlg).append(compartir);
   }
@@ -94,6 +94,8 @@ function filtrar() {
   sumar();
 }
 const normal = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// Primero lo que vence antes (lo atrasado queda arriba); lo ya cerrado, al final.
+const porVencer = (a, b) => (a.e.saldo > 0 && !a.p.anulado ? a.e.proxima.vto : '9999').localeCompare(b.e.saldo > 0 && !b.p.anulado ? b.e.proxima.vto : '9999');
 const activos = () => db.prestamos.filter(p => !p.anulado).map(p => ({ p, e: est(p) })).filter(x => x.e.saldo > 0);
 
 // En el celular cada fila se ve como tarjeta: cada dato necesita su rótulo.
@@ -111,6 +113,7 @@ const vistas = {
     const saldo = a.reduce((s, x) => s + x.e.saldo, 0), vencido = a.reduce((s, x) => s + x.e.vencido, 0);
     const pendiente = db.respaldo !== h && db.prestamos.length;
     const porcentaje = saldo ? Math.round(vencido * 100 / saldo) : 0;
+    const proximos = a.filter(x => !urgentes.includes(x)).sort(porVencer).slice(0, 5);
     const dato = (t, v) => `<span><small>${t}</small><b>${plata(v)}</b></span>`;
     return `<div id="nuevas" aria-live="polite"></div><section class="hero" aria-label="Resumen"><small>Total por cobrar</small><b>${plata(saldo)}</b>
       <div class="barra"><i style="width:${porcentaje}%"></i></div><small>${porcentaje} % está vencido</small>
@@ -125,6 +128,12 @@ const vistas = {
           <span class="quien">${esc(c.nombre)}<small class="${e.atraso ? 'mal' : ''}">${e.atraso ? `${e.atraso} ${e.atraso === 1 ? 'día' : 'días'} de atraso` : 'Vence hoy'} · cuota ${e.proxima.n}/${p.cuotas.length}</small></span>
           <span class="monto">${plata(debe)}</span></button><button class="avisar" data-accion="aviso" data-id="${p.id}">${p.ultimoAviso === h ? 'Avisado hoy' : 'Avisar'}</button></div>`;
       }).join('')}</div>` : '<p class="vacio">No hay cuotas vencidas ni que venzan hoy.</p>') +
+      (proximos.length ? `<h2>Próximos a vencer</h2><div class="lista-panel">${proximos.map(({ p, e }) => {
+        const c = cliente(p.clienteId), dias = Math.round((new Date(e.proxima.vto) - new Date(h)) / 864e5);
+        return `<div class="item"><button class="fila" data-accion="detalle" data-id="${p.id}"><span class="inicial" aria-hidden="true">${esc(c.nombre.split(/\s+/).slice(0, 2).map(x => x[0]).join('').toUpperCase())}</span>
+          <span class="quien">${esc(c.nombre)}<small>Vence ${dia(e.proxima.vto)} · ${dias === 1 ? 'mañana' : 'en ' + dias + ' días'} · cuota ${e.proxima.n}/${p.cuotas.length}</small></span>
+          <span class="monto">${plata(e.proxima.saldo)}</span></button></div>`;
+      }).join('')}</div>` : '') +
       (pendiente ? '<p class="nota">Todavía no descargaste el respaldo de hoy. <a href="#datos">Ir a Respaldo</a></p>' : '');
   },
   mas() {
@@ -148,22 +157,22 @@ const vistas = {
   prestamos() {
     const { tipo, desde, hasta } = verPrestamos;
     const filas = [...db.prestamos].reverse().map(p => ({ p, e: est(p), c: cliente(p.clienteId) }))
-      .filter(({ p, e, c }) => (tipo !== 'mora' || e.situacion === 'mora') && (tipo !== 'negra' || c.negra) && (!desde || p.fecha >= desde) && (!hasta || p.fecha <= hasta));
+      .filter(({ p, e, c }) => (tipo !== 'mora' || e.situacion === 'mora') && (tipo !== 'negra' || c.negra) && (!desde || p.fecha >= desde) && (!hasta || p.fecha <= hasta)).sort(porVencer);
     return titulo('Préstamos', '<button class="principal" data-accion="nuevo-prestamo">Nuevo préstamo</button>') +
       `<div class="filtros">${[['', 'Todos'], ['mora', 'En mora'], ['negra', 'Lista negra']].map(([k, n]) => `<button data-accion="ver-prestamos" data-id="${k}" aria-pressed="${tipo === k}">${n}</button>`).join('')}</div>
       <div class="fechas"><label>Entregado desde<input type="date" id="desde" value="${desde}"></label><label>Hasta<input type="date" id="hasta" value="${hasta}"></label>
       ${desde || hasta ? '<button data-accion="sin-fechas">Quitar fechas</button>' : ''}</div>` +
-      buscador('Buscar por cliente, número o situación') + `<p class="nota" id="total" data-uno="préstamo" data-varios="préstamos" data-suma="saldo" aria-live="polite"></p>` +
-      tabla(['N.º', 'Cliente', 'Fecha', 'Capital', 'Saldo', 'Situación', ''], filas.map(({ p, e, c }) => {
+      buscador('Buscar por cliente o situación') + `<p class="nota" id="total" data-uno="préstamo" data-varios="préstamos" data-suma="saldo" aria-live="polite"></p>` +
+      tabla(['Cliente', 'Vence', 'Fecha', 'Capital', 'Saldo', 'Situación', ''], filas.map(({ p, e, c }) => {
         const saldo = p.anulado ? 0 : e.saldo;
-        return `<tr data-importe="${saldo}"><td>${p.numero}</td><td>${esc(c.nombre)}${c.negra ? ' <span class="chip negra">Lista negra</span>' : ''}</td><td>${dia(p.fecha)}</td><td class="num">${plata(p.capital)}</td>
-        <td class="num">${p.anulado ? '-' : plata(e.saldo)}</td><td>${chip(e)}</td><td><button data-accion="detalle" data-id="${p.id}">Ver cuotas</button></td></tr>`;
+        return `<tr data-importe="${saldo}"><td>${esc(c.nombre)}${c.negra ? ' <span class="chip negra">Lista negra</span>' : ''}</td><td>${saldo > 0 ? dia(e.proxima.vto) : '-'}</td><td>${dia(p.fecha)}</td><td class="num">${plata(p.capital)}</td>
+        <td class="num">${p.anulado ? '-' : plata(e.saldo)}</td><td>${chip(e)}</td><td><button data-accion="detalle" data-id="${p.id}">Ver cuotas</button>${p.anulado ? '' : ` <button data-accion="cobrar" data-id="${p.id}">Ajustar</button>`}</td></tr>`;
       }), db.prestamos.length ? 'No hay préstamos con ese filtro.' : 'Todavía no hay préstamos.');
   },
   cobros() {
     return titulo('Cobros') + buscador('Buscar por cliente o recibo') + '<h2>Préstamos con saldo</h2>' +
-      tabla(['Cliente', 'Préstamo', 'Próximo vencimiento', 'Saldo', 'Situación', ''], activos().map(({ p, e }) =>
-        `<tr><td>${esc(cliente(p.clienteId).nombre)}</td><td>N.º ${p.numero}</td><td>${dia(e.proxima.vto)}</td><td class="num">${plata(e.saldo)}</td><td>${chip(e)}</td>
+      tabla(['Cliente', 'Préstamo', 'Próximo vencimiento', 'Saldo', 'Situación', ''], activos().sort(porVencer).map(({ p, e }) =>
+        `<tr><td>${esc(cliente(p.clienteId).nombre)}</td><td>${plata(p.capital)}</td><td>${dia(e.proxima.vto)}</td><td class="num">${plata(e.saldo)}</td><td>${chip(e)}</td>
         <td><button class="principal" data-accion="cobrar" data-id="${p.id}">Cobrar</button></td></tr>`), 'No hay saldos pendientes.') +
       '<h2>Recibos</h2>' +
       tabla(['Recibo', 'Fecha', 'Cliente', 'Medio', 'Importe', ''], [...db.pagos].reverse().map(g => {
@@ -446,26 +455,74 @@ const acciones = {
 
   detalle(pid) {
     const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId);
-    abrir(`<h2>Préstamo N.º ${p.numero} · ${esc(c.nombre)}</h2>
+    abrir(`<h2>Préstamo · ${esc(c.nombre)}</h2>
       <p class="nota">${p.producto ? esc(p.producto) + '. ' : ''}Capital ${plata(p.capital)}, ${esc(formaDe(p))}. ${p.notas ? esc(p.notas) + '. ' : ''}Costo efectivo anual: ${p.costoAnual.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %.</p>
-      ${tabla(['Cuota N.º', 'Vence', 'Importe', 'Saldo', 'Estado'], e.cuotas.map(q => `<tr><td>${q.n}</td><td>${dia(q.vto)}</td><td class="num">${plata(q.importe)}</td><td class="num">${plata(q.saldo)}</td>
-        <td>${p.anulado ? '-' : q.saldo === 0 ? 'Pagada' : q.atraso ? `<span class="chip mora">Vencida</span>` : q.abonado ? 'Pago parcial' : 'Pendiente'}</td></tr>`), '')}
+      ${tabla(['Cuota N.º', 'Vence', 'Importe', 'Saldo', 'Estado', ''], e.cuotas.map(q => `<tr><td>${q.n}</td><td>${dia(q.vto)}</td><td class="num">${plata(q.importe)}</td><td class="num">${plata(q.saldo)}</td>
+        <td>${p.anulado ? '-' : q.saldo === 0 ? 'Pagada' : q.atraso ? `<span class="chip mora">Vencida</span>` : q.abonado ? 'Pago parcial' : 'Pendiente'}</td><td><button data-accion="cuota" data-id="${p.id}:${q.n}">Comprobante</button></td></tr>`), '')}
       <div class="acciones no-imprimir" style="margin-top:12px">${!p.anulado && !db.pagos.some(g => g.prestamoId === p.id && !g.anulado) ? `<button class="peligro" data-accion="anular-prestamo" data-id="${p.id}">Anular préstamo</button>` : ''}
-      <span id="botones-pdf" class="acciones"></span><button data-accion="cerrar">Cerrar</button></div>`);
-    botonesPdf(`prestamo-${p.numero}.pdf`, { titulo: `Préstamo N.º ${p.numero}`, subtitulo: c.nombre,
+      ${p.anulado ? '' : `<button class="principal" data-accion="cobrar" data-id="${p.id}">Ajustar pagos</button>`}<span id="botones-pdf" class="acciones"></span><button data-accion="cerrar">Cerrar</button></div>`);
+    const archivo = normal(c.nombre).replace(/[^a-z0-9]+/g, '-');
+    botonesPdf(`cuotas-${archivo}.pdf`, { titulo: 'Plan de cuotas', subtitulo: c.nombre,
       destacado: ['Saldo', plata(p.anulado ? 0 : e.saldo)],
-      filas: e.cuotas.map(q => [`Cuota ${q.n} · vence ${dia(q.vto)} · ${plata(q.importe)}`, p.anulado ? 'Anulado' : q.saldo === 0 ? 'Pagada' : `Debe ${plata(q.saldo)}${q.atraso ? ' (vencida)' : ''}`]) });
+      filas: e.cuotas.map(q => [`Cuota ${q.n} · vence ${dia(q.vto)} · ${plata(q.importe)}`, p.anulado ? 'Anulado' : q.saldo === 0 ? 'Pagada' : `Debe ${plata(q.saldo)}${q.atraso ? ' (vencida)' : ''}`]) }, 'cuotas');
+  },
+
+  cuota(ref) {
+    const [pid, n] = ref.split(':');
+    const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId), q = e.cuotas[n - 1];
+    const estado = p.anulado ? ['Anulado', '0.37 0.42 0.39'] : q.saldo === 0 ? ['Pagada', '0 0.55 0.32'] : q.atraso ? ['Vencida', '0.65 0.17 0.17']
+      : q.abonado ? [`Pago parcial, faltan ${plata(q.saldo)}`, '0.48 0.31 0.03'] : ['Pendiente', '0.48 0.31 0.03'];
+    const filas = [['Cuota', `${q.n} de ${p.cuotas.length}`], ['Vence', dia(q.vto)], ['Saldo a pagar', plata(p.anulado ? 0 : e.saldo)],
+      ['Cuotas restantes', String(p.anulado ? 0 : e.cuotas.filter(x => x.saldo > 0).length)], ['Estado', ...estado]];
+    abrir(`<div class="compro"><header><b>Mis Préstamos</b>Detalle de cuota · ${dia(hoy())}</header>
+      <div><small>Préstamo</small><strong>${plata(p.capital)}</strong><p><b>${esc(c.nombre)}</b></p>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}</div></div>
+      <div class="acciones" style="margin-top:12px"><button data-accion="detalle" data-id="${p.id}">Volver</button><span id="botones-pdf" class="acciones"></span></div>`);
+    botonesPdf(`cuota-${q.n}-${normal(c.nombre).replace(/[^a-z0-9]+/g, '-')}.pdf`, { titulo: 'Detalle de cuota', subtitulo: dia(hoy()),
+      destacado: ['Préstamo', plata(p.capital)], nombre: c.nombre, filas, icono: q.saldo === 0 && !p.anulado ? 'ok' : undefined });
   },
 
   cobrar(pid) {
     const p = db.prestamos.find(x => x.id === pid), e = est(p), h = hoy();
-    const debe = e.cuotas.filter(q => q.vto <= h).reduce((s, q) => s + q.saldo, 0) || e.proxima.saldo;
-    abrir(`<form><h2>Cobrar a ${esc(cliente(p.clienteId).nombre)}</h2><p class="nota">Préstamo N.º ${p.numero}. Saldo total: ${plata(e.saldo)}.${p.recargoDia && e.atraso ? ` Recargo de referencia: ${e.atraso} días × ${plata(p.recargoDia)} = ${plata(e.atraso * p.recargoDia)}.` : ''}</p><div class="campos">
-      ${campo('Importe a cuotas ($)', 'importe', debe / 100, 'type="number" min="0.01" step="0.01" required')}
+    const antes = p.cobradoAntes || 0;
+    const debe = e.cuotas.filter(q => q.vto <= h).reduce((s, q) => s + q.saldo, 0) || e.proxima?.saldo || 0;
+    const sigue = e.cuotas.filter(q => q.saldo > 0);
+    const opciones = sigue.map((q, k) => [sigue.slice(0, k + 1).reduce((s, x) => s + x.saldo, 0),
+      k + 1 === sigue.length ? 'Todo lo que falta' : `${k + 1} ${k ? 'cuotas' : 'cuota'}`]);
+    abrir(`<form><h2>Ajustar pagos de ${esc(cliente(p.clienteId).nombre)}</h2><p class="nota">Préstamo de ${plata(p.capital)}. Saldo total: ${plata(e.saldo)}.${p.recargoDia && e.atraso ? ` Recargo de referencia: ${e.atraso} días × ${plata(p.recargoDia)} = ${plata(e.atraso * p.recargoDia)}.` : ''}</p>
+      <label style="margin-bottom:12px">Qué querés anotar<select name="modo">${e.saldo > 0 ? '<option value="pago">Me pagó o adelantó</option>' : ''}
+        <option value="antes">Ya me había pagado antes</option></select></label>
+      <div class="campos" data-modo="pago">
+      <label>Cuántas cuotas paga<select name="cuotas"><option value="">Otro importe</option>${opciones.map(([v, n]) => `<option value="${v / 100}">${n} · ${plata(v)}</option>`).join('')}</select></label>
+      ${campo('Importe a cuotas ($)', 'importe', debe / 100, 'type="number" min="0.01" step="0.01"')}
       ${campo('Recargo cobrado aparte ($)', 'recargo', '0', 'type="number" min="0" step="0.01"')}
-      ${campo('Fecha', 'fecha', h, 'type="date" required')}
-      <label>Medio de pago<select name="medio"><option>Efectivo</option><option>Transferencia</option><option>Billetera virtual</option></select></label></div>${pie('Registrar cobro')}</form>`);
+      ${campo('Fecha', 'fecha', h, 'type="date"')}
+      <label>Medio de pago<select name="medio"><option>Efectivo</option><option>Transferencia</option><option>Billetera virtual</option></select></label></div>
+      <div class="campos" data-modo="antes">${campo('Total que ya te había pagado, sin contar los comprobantes ($)', 'antes', antes / 100, 'type="number" min="0" step="0.01"')}</div>
+      <p class="nota" id="queda" aria-live="polite"></p>${pie('Guardar')}</form>`);
+    const f = $('form', dlg);
+    // Cómo quedaría el préstamo con lo que se está por anotar.
+    const como = () => {
+      const esPago = f.modo.value === 'pago', monto = centavos((esPago ? f.importe : f.antes).value || 0);
+      return Core.estado({ ...p, cobradoAntes: esPago ? antes : monto }, esPago ? [...db.pagos, { prestamoId: p.id, importe: monto }] : db.pagos, h);
+    };
+    const mostrar = () => {
+      dlg.querySelectorAll('[data-modo]').forEach(x => x.hidden = x.dataset.modo !== f.modo.value);
+      const q = como();
+      $('#queda', dlg).textContent = (f.modo.value === 'pago' ? 'Suma a la caja y genera comprobante. ' : 'No toca la caja. ') + (q.saldo ? `Quedará debiendo ${plata(q.saldo)}. Próxima cuota: ${q.proxima.n} de ${p.cuotas.length}, vence ${dia(q.proxima.vto)}.` : 'El préstamo queda cancelado.');
+    };
+    f.cuotas.onchange = () => { if (f.cuotas.value) f.importe.value = f.cuotas.value; mostrar(); };
+    f.importe.oninput = () => { f.cuotas.value = ''; mostrar(); };
+    f.antes.oninput = f.modo.onchange = mostrar;
+    mostrar();
     alEnviar(d => {
+      const total = p.cuotas.reduce((s, q) => s + q.importe, 0);
+      if (d.modo === 'antes') {
+        const nuevo = centavos(d.antes || 0), recibos = est(p).pagado - (p.cobradoAntes || 0);
+        if (!(nuevo >= 0) || nuevo + recibos > total) return `Como mucho puede ser ${plata(total - recibos)}.`;
+        if (!confirm(`¿Anotar ${plata(nuevo)} como ya cobrado? No se suma a la caja.`)) return;
+        p.cobradoAntes = nuevo;
+        return terminar('Saldo ajustado.');
+      }
       const importe = centavos(d.importe), recargo = centavos(d.recargo || 0), saldo = est(p).saldo;
       if (!(importe > 0) || !(recargo >= 0) || !d.fecha) return 'Completá importe y fecha.';
       if (importe > saldo) return `El importe supera el saldo (${plata(saldo)}).`;
@@ -490,7 +547,7 @@ const acciones = {
       <div class="acciones no-imprimir" style="margin-top:12px"><span id="botones-pdf" class="acciones"></span>
       <a class="boton" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa(c.telefono, texto))}">Enviar por WhatsApp</a><button class="principal" data-accion="cerrar">Listo</button></div>`);
     botonesPdf(`comprobante-${g.numero}.pdf`, { titulo: `Comprobante de pago N.º ${g.numero}`, subtitulo: dia(g.fecha),
-      destacado: ['Importe recibido', plata(total)], filas, firma: true });
+      destacado: ['Importe recibido', plata(total)], filas, icono: 'ok', firma: true });
   },
 
   aviso(pid) {
@@ -624,7 +681,7 @@ const acciones = {
   },
   'anular-prestamo'(pid) {
     const p = db.prestamos.find(x => x.id === pid);
-    if (!confirm(`¿Anular el préstamo N.º ${p.numero}? Se quita también su salida de caja.`)) return;
+    if (!confirm(`¿Anular el préstamo de ${plata(p.capital)} a ${cliente(p.clienteId).nombre}? Se quita también su salida de caja.`)) return;
     p.anulado = true; terminar('Préstamo anulado.');
   },
   exportar() {

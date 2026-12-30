@@ -39,6 +39,7 @@ textarea{min-height:120px;resize:vertical;field-sizing:content}
 #aviso{inset:auto;bottom:16px;left:50%;margin:0;border:0;max-width:92vw;width:max-content}
 .filtros select{width:auto}
 .fechas{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px}.fechas label{flex:1 1 140px;max-width:200px;margin:0}
+.campos[hidden]{display:none}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}
