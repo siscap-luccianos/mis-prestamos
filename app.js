@@ -345,9 +345,21 @@ const fichaDe = s => {
   // Primero la lista negra: no alcanza con cambiar un dato para volver a pedir.
   return otros.find(c => c.negra && coincide.some(f => f(c))) || coincide.map(f => otros.find(f)).find(Boolean);
 };
+const comoPaga = s => s.freq && s.cuotas ? `${Core.FREQ[s.freq]?.nombre.toLowerCase()}, ${s.cuotas} ${s.cuotas === '1' ? 'cuota' : 'cuotas'}` : '';
+// Abre el préstamo ya completo con lo que pidió; el interés arranca en el último que usaste.
+function armarPedido(clienteId, s) {
+  acciones['nuevo-prestamo']();
+  const f = $('form', dlg);
+  $(`[data-cliente="${clienteId}"]`, dlg)?.click();
+  f.capital.value = s.monto;
+  f.n.value = s.cuotas;
+  f.tasa.value = [...db.prestamos].reverse().find(p => p.metodo === 'fijo' && !p.porCuota && !p.anulado)?.tasa ?? '';
+  $(`[data-periodo="${s.freq}"]`, dlg).click();
+}
 function pedido(s) {
   const c = fichaDe(s), r = c && Core.perfil(db, c.id, hoy());
   return (Number(s.monto) ? `<small class="nota">Pide</small><p style="font:28px var(--serif);margin:0">${plata(Number(s.monto) * 100)}</p><p class="nota">Tope del link: ${plata(Number(s.tope) * 100)}</p>` : '') +
+    (comoPaga(s) ? `<p><b>Quiere pagar: ${comoPaga(s)}.</b></p>` : '') +
     (c?.negra ? `<p class="error">${esc(enLista(c))}</p>` : c ? `<p class="${r.tipo === 'moras' ? 'error' : 'nota'}">Ya es cliente: ${esc(c.nombre)}. ${esc(textoPerfil(r))}</p>` : '<p class="nota">Cliente nuevo.</p>');
 }
 let errorSolicitudes = '', traidas = 0;
@@ -777,7 +789,8 @@ const acciones = {
     if (existe && !confirm(`Ya es cliente: ${existe.nombre}. ¿Actualizar su ficha con estos datos?`)) return;
     const datos = { nombre: s.nombre, documento: s.documento, telefono: s.telefono, direccion: s.direccion,
       garante: { nombre: s.garante, documento: '', telefono: s.garanteTelefono } };
-    const nota = Number(s.monto) ? `Pidió ${plata(Number(s.monto) * 100)} el ${dia(s.fecha.slice(0, 10))}` : 'Cargado por formulario';
+    const nota = Number(s.monto) ? `Pidió ${plata(Number(s.monto) * 100)}${comoPaga(s) ? ' (' + comoPaga(s) + ')' : ''} el ${dia(s.fecha.slice(0, 10))}` : 'Cargado por formulario';
+    const clienteId = existe ? existe.id : 's' + sid;
     if (existe) {
       const garante = datos.garante.nombre ? { ...datos.garante, documento: existe.garante?.documento || '' } : existe.garante;
       Object.assign(existe, datos, { garante, notas: [existe.notas, nota].filter(Boolean).join(' · ') });
@@ -787,6 +800,7 @@ const acciones = {
     try { await Hoja.api('resolver', { id: sid, estado: 'aprobada' }); pendientes = pendientes.filter(x => x.id !== sid); avisar('Aprobado: ya es cliente.'); }
     catch (e) { avisar('El cliente se guardó; falta marcar la solicitud. ' + e.message); }
     pintar();
+    if (Number(s.monto) && comoPaga(s) && !cliente(clienteId)?.negra) armarPedido(clienteId, s);
   },
   async rechazar(sid) {
     if (!confirm('¿Rechazar la solicitud? Las fotos van a la papelera de tu Drive.')) return;

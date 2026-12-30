@@ -19,6 +19,7 @@ label{margin-bottom:10px}
 .opciones label{flex:1;margin:0;text-align:center;border:1px solid var(--acento);border-radius:10px;padding:10px;color:var(--texto);font-size:15px;cursor:pointer}
 .opciones label:focus-within{outline:2px solid var(--oro)}
 .opciones input{position:absolute;opacity:0;width:1px;height:1px}
+.rotulo{margin:10px 0 6px}.elegir{margin-bottom:12px}.elegir label:has(input:checked){background:var(--acento);color:#fff}
 #monto{font:24px var(--serif)}#monto[readonly]{background:var(--fondo);border-style:dashed}
 .atajos{display:flex;gap:6px;margin-bottom:12px}.atajos button{flex:1;padding:8px 2px;font-size:13px}
 #enviar{width:100%;padding:14px;background:var(--oro);border-color:var(--oro);color:var(--sobre-oro);font-weight:600}
@@ -33,6 +34,12 @@ label{margin-bottom:10px}
     <label>¿Cuánto necesitás?<input id="monto" name="monto" inputmode="numeric" autocomplete="off" maxlength="14"></label>
     <div class="atajos" id="atajos"></div>
     <p class="nota" id="ayuda" aria-live="polite"></p>
+    <p class="rotulo">¿Cómo querés pagar?</p>
+    <div class="opciones elegir" role="radiogroup" aria-label="Cómo querés pagar">
+      <label>Semanal<input type="radio" name="freq" value="s"></label><label>Quincenal<input type="radio" name="freq" value="q"></label><label>Mensual<input type="radio" name="freq" value="m"></label></div>
+    <p class="rotulo">¿En cuántas cuotas?</p>
+    <div class="opciones elegir" role="radiogroup" aria-label="En cuántas cuotas">
+      <label>1<input type="radio" name="cuotas" value="1"></label><label>2<input type="radio" name="cuotas" value="2"></label><label>3<input type="radio" name="cuotas" value="3"></label><label>4<input type="radio" name="cuotas" value="4"></label><label>6<input type="radio" name="cuotas" value="6"></label></div>
   </div>
   <label>Nombre y apellido<input name="nombre" autocomplete="name" maxlength="100"></label>
   <label>DNI<input name="documento" inputmode="numeric" maxlength="20"></label>
@@ -137,6 +144,7 @@ f.onsubmit = async ev => {
   const d = Object.fromEntries([...new FormData(f)]);
   d.monto = numero(d.monto);
   if (tope && !(d.monto > 0 && d.monto <= tope)) return error.textContent = `Poné un monto de hasta ${pesos(tope)}.`;
+  if (tope && !(d.freq && d.cuotas)) return error.textContent = 'Elegí cómo querés pagar y en cuántas cuotas.';
   if (['nombre', 'documento', 'telefono', 'direccion'].some(k => !d[k].trim())) return error.textContent = 'Completá nombre, DNI, celular y dirección.';
   const faltan = [['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'boleta de un servicio']].filter(([k]) => !fotos[k]);
   document.querySelectorAll('.foto').forEach(x => x.classList.toggle('falta', faltan.some(([k]) => k === x.dataset.nombre)));
