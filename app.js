@@ -1,0 +1,484 @@
+const CLAVE = 'misPrestamos.v1';
+// Total a devolver sobre una base de $400.000, según cantidad de cuotas. Se escala al capital.
+const BASE = 40000000;
+const TABLAS = () => ({
+  general: { nombre: 'Tabla general', totales: {} },
+  especial: { nombre: 'Tabla especial', totales: {} },
+});
+const VACIA = () => ({ clientes: [], prestamos: [], pagos: [], movimientos: [], respaldo: null, tablas: TABLAS() });
+let db = VACIA(), datosRotos = false;
+try {
+  const guardado = localStorage.getItem(CLAVE);
+  if (guardado) db = { ...VACIA(), ...JSON.parse(guardado) };
+} catch { datosRotos = true; }
+
+const $ = (s, r = document) => r.querySelector(s);
+const app = $('#app'), dlg = $('#dlg');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plata = c => (c / 100).toLocaleString('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: c % 100 ? 2 : 0 });
+const dia = s => s.split('-').reverse().join('/');
+const hoy = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const id = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const centavos = v => Math.round(Number(v) * 100);
+const etiqueta = c => [c.nombre, c.documento].filter(Boolean).join(' · ') + ' (' + c.id.slice(-4) + ')';
+const formaDe = p => db.tablas[p.metodo]?.nombre || ({ manual: 'cuota acordada', frances: `francés ${p.tasa} % mensual`, fijo: `interés fijo ${p.tasa} % mensual` })[p.metodo];
+const siguiente = lista => lista.reduce((a, x) => Math.max(a, x.numero), 0) + 1;
+const cliente = i => db.clientes.find(c => c.id === i);
+const est = p => Core.estado(p, db.pagos, hoy());
+const saldoCaja = () => Core.caja(db).reduce((a, m) => a + m.importe, 0);
+
+function guardarLocal() {
+  try { localStorage.setItem(CLAVE, JSON.stringify(db)); return true; }
+  catch { avisar('No se pudo guardar en este navegador.'); return false; }
+}
+function guardar() {
+  if (datosRotos) return avisar('No se guardó: hay datos dañados. Restaurá un respaldo.'), false;
+  const ok = guardarLocal();
+  if (ok) Hoja.marcar();
+  return ok;
+}
+const enlaceWa = (tel, texto) => `https://wa.me/${Core.waNumero(tel) || ''}?text=${encodeURIComponent(texto)}`;
+function abrirEnlace(href) {
+  const a = document.createElement('a');
+  a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  a.click();
+}
+let reloj;
+function avisar(t) { $('#aviso').textContent = t; clearTimeout(reloj); reloj = setTimeout(() => $('#aviso').textContent = '', 3500); }
+
+const tabla = (cabeza, filas, vacio) => `<div class="tabla">${filas.length
+  ? `<table><thead><tr>${cabeza.map(h => `<th class="${/Importe|Saldo|Cuota$|Capital/.test(h) ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table>`
+  : `<p class="vacio">${vacio}</p>`}</div>`;
+const tarjeta = (t, v) => `<div class="tarjeta"><span>${t}</span><b>${v}</b></div>`;
+const chip = e => {
+  if (e.situacion === 'al-dia' && e.proxima.vto === hoy()) return '<span class="chip hoy">Vence hoy</span>';
+  const t = { 'al-dia': 'Al día', mora: `${e.atraso} ${e.atraso === 1 ? 'día' : 'días'} de atraso`, cancelado: 'Cancelado', anulado: 'Anulado' }[e.situacion];
+  return `<span class="chip ${e.situacion}">${t}</span>`;
+};
+const titulo = (t, extra = '') => `<div class="titulo"><h1>${t}</h1><div class="acciones">${extra}</div></div>`;
+const buscador = texto => `<input class="buscar" type="search" id="buscar" placeholder="${texto}" aria-label="${texto}">`;
+function filtrar() {
+  const b = $('#buscar');
+  if (b) b.oninput = () => app.querySelectorAll('tbody tr').forEach(tr => tr.hidden = !normal(tr.textContent).includes(normal(b.value)));
+}
+const normal = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const activos = () => db.prestamos.filter(p => !p.anulado).map(p => ({ p, e: est(p) })).filter(x => x.e.saldo > 0);
+
+// En el celular cada fila se ve como tarjeta: cada dato necesita su rótulo.
+const rotular = raiz => raiz.querySelectorAll('table').forEach(t => {
+  const titulos = [...t.querySelectorAll('th')].map(th => th.textContent);
+  t.querySelectorAll('tbody tr').forEach(tr => [...tr.cells].forEach((td, i) => td.dataset.l = titulos[i]));
+});
+
+/* ---------- Pantallas ---------- */
+const vistas = {
+  panel() {
+    const a = activos(), h = hoy();
+    const cobradoHoy = db.pagos.filter(p => !p.anulado && p.fecha === h).reduce((s, p) => s + p.importe + (p.recargo || 0), 0);
+    const urgentes = a.filter(x => x.e.situacion === 'mora' || x.e.proxima.vto === h).sort((x, y) => y.e.atraso - x.e.atraso);
+    const saldo = a.reduce((s, x) => s + x.e.saldo, 0), vencido = a.reduce((s, x) => s + x.e.vencido, 0);
+    const pendiente = db.respaldo !== h && db.prestamos.length;
+    const porcentaje = saldo ? Math.round(vencido * 100 / saldo) : 0;
+    const dato = (t, v) => `<span><small>${t}</small><b>${plata(v)}</b></span>`;
+    return `<section class="hero" aria-label="Resumen"><small>Total por cobrar</small><b>${plata(saldo)}</b>
+      <div class="barra"><i style="width:${porcentaje}%"></i></div><small>${porcentaje} % está vencido</small>
+      <div class="datos">${dato('En la calle', a.reduce((s, x) => s + x.e.capitalPendiente, 0))}${dato('Vencido', vencido)}${dato('Cobrado hoy', cobradoHoy)}${dato('Caja', saldoCaja())}</div></section>
+      <div class="cta"><a class="boton oro" href="#cobros">Registrar cobro</a><button data-accion="nuevo-prestamo">Nuevo préstamo</button></div>
+      <h2>Para atender hoy</h2>` +
+      (urgentes.length ? `<div class="lista-panel">${urgentes.map(({ p, e }) => {
+        const c = cliente(p.clienteId);
+        const debe = e.cuotas.filter(q => q.vto <= h).reduce((s, q) => s + q.saldo, 0);
+        const iniciales = c.nombre.split(/\s+/).slice(0, 2).map(x => x[0]).join('').toUpperCase();
+        return `<div class="item"><button class="fila" data-accion="cobrar" data-id="${p.id}"><span class="inicial" aria-hidden="true">${esc(iniciales)}</span>
+          <span class="quien">${esc(c.nombre)}<small class="${e.atraso ? 'mal' : ''}">${e.atraso ? `${e.atraso} ${e.atraso === 1 ? 'día' : 'días'} de atraso` : 'Vence hoy'} · cuota ${e.proxima.n}/${p.cuotas.length}</small></span>
+          <span class="monto">${plata(debe)}</span></button><button class="avisar" data-accion="aviso" data-id="${p.id}">${p.ultimoAviso === h ? 'Avisado hoy' : 'Avisar'}</button></div>`;
+      }).join('')}</div>` : '<p class="vacio">No hay cuotas vencidas ni que venzan hoy.</p>') +
+      (pendiente ? '<p class="nota">Todavía no descargaste el respaldo de hoy. <a href="#datos">Ir a Respaldo</a></p>' : '');
+  },
+  mas() {
+    const item = (h, t, d) => `<a class="fila" href="#${h}"><span class="quien">${t}<small>${d}</small></span><span aria-hidden="true">›</span></a>`;
+    return titulo('Más') + `<div class="lista-panel">${item('cobros', 'Cobros y recibos', 'Registrar, ver y anular')}${item('tabla', 'Tabla de cuotas', 'Tus montos por cantidad de cuotas')}${item('solicitudes', 'Solicitudes', 'Datos que llegaron del formulario')}${item('datos', 'Google Sheets y respaldo', 'Conexión, descarga y restauración')}</div>`;
+  },
+  clientes() {
+    return titulo('Clientes', '<a class="boton" href="#solicitudes">Solicitudes</a><button data-accion="link">Enviar link</button><button class="principal" data-accion="cliente">Nuevo cliente</button>') + buscador('Buscar por nombre, documento o teléfono') +
+      tabla(['Nombre', 'Documento', 'Teléfono', 'Garante', 'Saldo', ''], [...db.clientes].sort((a, b) => a.nombre.localeCompare(b.nombre)).map(c => {
+        const saldo = activos().filter(x => x.p.clienteId === c.id).reduce((s, x) => s + x.e.saldo, 0);
+        return `<tr><td>${esc(c.nombre)}</td><td>${esc(c.documento)}</td><td>${esc(c.telefono)}</td><td>${esc(c.garante?.nombre || 'Sin garante')}</td>
+        <td class="num">${plata(saldo)}</td><td><button data-accion="cliente" data-id="${c.id}">Ver o editar</button></td></tr>`;
+      }), 'Todavía no hay clientes.');
+  },
+  prestamos() {
+    return titulo('Préstamos', '<button class="principal" data-accion="nuevo-prestamo">Nuevo préstamo</button>') + buscador('Buscar por cliente, número o situación') +
+      tabla(['N.º', 'Cliente', 'Fecha', 'Capital', 'Saldo', 'Situación', ''], [...db.prestamos].reverse().map(p => {
+        const e = est(p);
+        return `<tr><td>${p.numero}</td><td>${esc(cliente(p.clienteId).nombre)}</td><td>${dia(p.fecha)}</td><td class="num">${plata(p.capital)}</td>
+        <td class="num">${p.anulado ? '-' : plata(e.saldo)}</td><td>${chip(e)}</td><td><button data-accion="detalle" data-id="${p.id}">Ver cuotas</button></td></tr>`;
+      }), 'Todavía no hay préstamos.');
+  },
+  cobros() {
+    return titulo('Cobros') + buscador('Buscar por cliente o recibo') + '<h2>Préstamos con saldo</h2>' +
+      tabla(['Cliente', 'Préstamo', 'Próximo vencimiento', 'Saldo', 'Situación', ''], activos().map(({ p, e }) =>
+        `<tr><td>${esc(cliente(p.clienteId).nombre)}</td><td>N.º ${p.numero}</td><td>${dia(e.proxima.vto)}</td><td class="num">${plata(e.saldo)}</td><td>${chip(e)}</td>
+        <td><button class="principal" data-accion="cobrar" data-id="${p.id}">Cobrar</button></td></tr>`), 'No hay saldos pendientes.') +
+      '<h2>Recibos</h2>' +
+      tabla(['Recibo', 'Fecha', 'Cliente', 'Medio', 'Importe', ''], [...db.pagos].reverse().map(g => {
+        const p = db.prestamos.find(x => x.id === g.prestamoId);
+        return `<tr><td>${g.numero}</td><td>${dia(g.fecha)}</td><td>${esc(cliente(p.clienteId).nombre)}</td><td>${esc(g.medio)}</td><td class="num">${plata(g.importe + (g.recargo || 0))}</td>
+        <td>${g.anulado ? '<span class="chip anulado">Anulado</span>' : `<button data-accion="recibo" data-id="${g.id}">Ver</button> <button class="peligro" data-accion="anular-pago" data-id="${g.id}">Anular</button>`}</td></tr>`;
+      }), 'Todavía no hay cobros.');
+  },
+  caja() {
+    return titulo('Caja', '<button class="principal" data-accion="movimiento">Nuevo movimiento</button>') +
+      `<div class="tarjetas">${tarjeta('Saldo actual', plata(saldoCaja()))}</div>
+      <p class="nota">Cargá primero tu dinero inicial como un ingreso. Los préstamos y cobros se anotan solos.</p>` +
+      tabla(['Fecha', 'Concepto', 'Importe'], Core.caja(db).map(m => `<tr><td>${dia(m.fecha)}</td><td>${esc(m.concepto)}</td><td class="num">${plata(m.importe)}</td></tr>`), 'Sin movimientos.');
+  },
+  tabla() {
+    return titulo('Tabla de cuotas') + `<p class="nota">Total a devolver por cada ${plata(BASE)} prestados. Para otros montos se calcula en proporción. Dejá vacío lo que no ofrecés.</p>` +
+      Object.entries(db.tablas).map(([k, t]) => `<form class="bloque" data-tabla="${k}" style="margin-bottom:12px"><h2 style="margin-top:0">${esc(t.nombre)}</h2><div class="campos">
+        ${[1, 2, 3, 4, 5, 6].map(n => campo(`Total en ${n} ${n === 1 ? 'cuota' : 'cuotas'} ($)`, n, t.totales[n] ? t.totales[n] / 100 : '', 'type="number" min="0" step="1"')).join('')}
+        </div><button class="principal">Guardar tabla</button></form>`).join('');
+  },
+  solicitudes() {
+    return titulo('Solicitudes', '<button data-accion="link">Enviar link</button>') +
+      (Hoja.config ? '<div id="solicitudes"><p class="vacio">Buscando solicitudes…</p></div>' : '<p class="vacio">Primero <a href="#datos">conectá Google Sheets</a>.</p>');
+  },
+  datos() {
+    const c = Hoja.config;
+    return titulo('Google Sheets y respaldo') + `<div class="bloque-caja">${c
+      ? `<p><b>Conectado a Google Sheets.</b></p><p class="nota">Última sincronización: ${c.ultima || 'todavía no'}.${c.pendiente ? ' Hay cambios sin subir.' : ''}</p>
+         ${Hoja.mensaje ? `<p class="error">${esc(Hoja.mensaje)}</p>` : ''}<div class="acciones"><button data-accion="desconectar">Desconectar</button><button class="principal" data-accion="sincronizar">Sincronizar ahora</button></div>`
+      : `<form id="conexion"><p>Pegá los dos datos que te da Apps Script.</p><div class="campos">${campo('Dirección de la aplicación web', 'url', '', 'type="url" required')}${campo('Clave', 'clave', '', 'type="password" autocomplete="off" required')}</div>
+         <p class="error" id="error-conexion" aria-live="polite"></p><button class="principal">Conectar</button></form>`}</div>
+      <h2>Respaldo</h2><form class="bloque"><p>Sin conexión a Google Sheets, tus datos quedan <b>solo en este navegador</b>.</p>
+      <p class="nota">Último respaldo: ${db.respaldo ? dia(db.respaldo) : 'nunca'}. El archivo contiene datos personales de tus clientes: guardalo en un lugar privado.</p>
+      <button type="button" class="principal" data-accion="exportar">Descargar respaldo</button>
+      <h2>Restaurar</h2><label>Archivo de respaldo<input type="file" id="archivo" accept=".json"></label></form>`;
+  },
+};
+
+function pintar() {
+  const v = vistas[location.hash.slice(1)] ? location.hash.slice(1) : 'panel';
+  app.innerHTML = (datosRotos ? '<p class="error">Los datos guardados no se pudieron leer. No se sobrescribirán; restaurá un respaldo desde Respaldo.</p>' : '') + vistas[v]();
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('activo', a.hash === '#' + v));
+  filtrar();
+  rotular(app);
+  app.querySelectorAll('[data-tabla]').forEach(form => form.onsubmit = ev => {
+    ev.preventDefault();
+    db.tablas[form.dataset.tabla].totales = Object.fromEntries([...new FormData(form)].filter(([, v]) => Number(v) > 0).map(([n, v]) => [n, centavos(v)]));
+    db.tablasFecha = Date.now();
+    if (guardar()) avisar('Tabla guardada.');
+  });
+  const f = $('#archivo');
+  if (f) f.onchange = () => restaurar(f.files[0]);
+  const conexion = $('#conexion');
+  if (conexion) conexion.onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(conexion)), boton = $('button', conexion);
+    boton.disabled = true;
+    try { await Hoja.conectar(d.url.trim(), d.clave.trim()); avisar('Conectado.'); pintar(); }
+    catch (e) { $('#error-conexion').textContent = e instanceof TypeError ? 'No se pudo conectar. Revisá la dirección.' : e.message; boton.disabled = false; }
+  };
+  if (v === 'solicitudes' && Hoja.config) cargarSolicitudes();
+}
+
+function abrir(html) {
+  dlg.innerHTML = html;
+  rotular(dlg);
+  if (!dlg.open) dlg.showModal();
+}
+const cerrar = () => dlg.close();
+const pie = texto => `<p class="error" id="error" aria-live="polite"></p><div class="acciones no-imprimir"><button type="button" data-accion="cerrar">Cancelar</button><button class="principal">${texto}</button></div>`;
+const campo = (rotulo, nombre, valor = '', extra = '') => `<label>${rotulo}<input name="${nombre}" value="${esc(valor)}" ${extra}></label>`;
+function alEnviar(fn) {
+  const f = $('form', dlg);
+  f.onsubmit = ev => {
+    ev.preventDefault();
+    const error = fn(Object.fromEntries(new FormData(f)));
+    if (error) $('#error', dlg).textContent = error;
+  };
+}
+function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
+
+let pendientes = [];
+async function cargarSolicitudes() {
+  try {
+    pendientes = (await Hoja.api('solicitudes')).lista;
+    const caja = $('#solicitudes');
+    if (!caja) return;
+    caja.innerHTML = pendientes.map(s => `<div class="bloque-caja"><h2>${esc(s.nombre)}</h2><p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado el ${dia(s.fecha.slice(0, 10))}</p>
+      <div class="minis">${[['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'Servicio']].map(([k, t]) => `<button data-accion="foto" data-id="${esc(s.id)}:${k}">${t}</button>`).join('')}</div>
+      <div class="acciones"><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button><button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button></div></div>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
+  } catch (e) { const caja = $('#solicitudes'); if (caja) caja.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+
+/* ---------- Acciones ---------- */
+const acciones = {
+  cerrar,
+  cliente(cid) {
+    const c = cliente(cid) || { garante: {} };
+    abrir(`<form><h2>${cid ? 'Editar cliente' : 'Nuevo cliente'}</h2><div class="campos">
+      ${campo('Nombre y apellido', 'nombre', c.nombre, 'required')}${campo('Documento', 'documento', c.documento)}
+      ${campo('Teléfono', 'telefono', c.telefono)}${campo('Dirección', 'direccion', c.direccion)}</div>
+      <h2>Garante (opcional)</h2><div class="campos">${campo('Nombre', 'gnombre', c.garante?.nombre)}${campo('Documento', 'gdocumento', c.garante?.documento)}${campo('Teléfono', 'gtelefono', c.garante?.telefono)}</div>
+      <label>Notas<textarea name="notas" rows="2">${esc(c.notas)}</textarea></label>
+      ${cid ? `<label style="margin-top:12px">Si está repetido, pasar sus préstamos a este cliente y borrar esta ficha<input name="unir" list="otros" placeholder="Escribí para buscar" autocomplete="off"></label>
+      <datalist id="otros">${db.clientes.filter(x => x.id !== cid).map(x => `<option value="${esc(etiqueta(x))}">`).join('')}</datalist>` : ''}
+      ${pie('Guardar cliente')}</form>`);
+    alEnviar(d => {
+      if (d.unir) {
+        const destino = db.clientes.find(x => x.id !== cid && etiqueta(x) === d.unir);
+        if (!destino) return 'Elegí un cliente de la lista para unir.';
+        if (!confirm(`¿Pasar los préstamos de ${c.nombre} a ${destino.nombre} y borrar la ficha de ${c.nombre}?`)) return;
+        db.prestamos.forEach(p => { if (p.clienteId === cid) p.clienteId = destino.id; });
+        db.clientes = db.clientes.filter(x => x.id !== cid);
+        db.unidos = { ...db.unidos, [cid]: destino.id };
+        return terminar('Clientes unidos.');
+      }
+      if (!d.nombre.trim()) return 'Completá el nombre.';
+      const limpio = s => normal(s).replace(/[^a-z0-9]/g, '');
+      if (limpio(d.documento) && db.clientes.some(x => x.id !== cid && limpio(x.documento) === limpio(d.documento))) return 'Ya hay un cliente con ese documento.';
+      const nuevo = { id: cid || id(), nombre: d.nombre.trim(), documento: d.documento.trim(), telefono: d.telefono, direccion: d.direccion, notas: d.notas,
+        garante: { nombre: d.gnombre, documento: d.gdocumento, telefono: d.gtelefono } };
+      const i = db.clientes.findIndex(x => x.id === cid);
+      i < 0 ? db.clientes.push(nuevo) : db.clientes[i] = { ...db.clientes[i], ...nuevo };
+      terminar('Cliente guardado.');
+    });
+  },
+
+  'nuevo-prestamo'() {
+    if (!db.clientes.length) { avisar('Primero cargá un cliente.'); return acciones.cliente(); }
+    const en30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+    abrir(`<form><h2>Nuevo préstamo o venta</h2>
+      <label>Cliente<input type="search" id="quien" placeholder="Escribí nombre o documento" autocomplete="off"></label><div class="lista" id="opciones"></div>
+      <input type="hidden" name="clienteId"><div class="campos" style="margin-top:12px">
+      ${campo('Capital entregado o costo ($)', 'capital', '', 'type="number" min="1" step="0.01" required')}
+      <label>Forma de cálculo<select name="metodo">${Object.entries(db.tablas).map(([k, t]) => `<option value="${k}">${esc(t.nombre)}</option>`).join('')}
+      <option value="manual">Cuota acordada (especiales y ventas)</option><option value="frances">Francés (interés sobre saldo)</option><option value="fijo">Interés fijo sobre el capital</option></select></label>
+      ${campo('Interés mensual (%), solo francés o fijo', 'tasa', '', 'type="number" min="0" step="0.01"')}
+      ${campo('Importe de cada cuota ($), solo acordada', 'cuota', '', 'type="number" min="1" step="0.01"')}
+      ${campo('Producto, si es una venta', 'producto')}
+      ${campo('Cantidad de cuotas', 'n', '1', 'type="number" min="1" max="360" step="1" required')}
+      <label>Frecuencia<select name="freq">${Object.entries(Core.FREQ).map(([k, v]) => `<option value="${k}" ${k === 'm' ? 'selected' : ''}>${v.nombre}${k === 'd' ? ' (sin domingos)' : ''}</option>`).join('')}</select></label>
+      ${campo('Gastos descontados ($)', 'gastos', '0', 'type="number" min="0" step="0.01"')}
+      ${campo('Fecha de entrega', 'fecha', hoy(), 'type="date" required')}
+      ${campo('Primer vencimiento', 'primerVto', en30, 'type="date" required')}
+      ${campo('Recargo por día de atraso ($)', 'recargoDia', '0', 'type="number" min="0" step="1"')}
+      ${campo('Ya cobrado antes ($), si está en curso', 'cobradoAntes', '0', 'type="number" min="0" step="0.01"')}</div>
+      <label style="margin-bottom:12px"><input type="checkbox" name="historico" style="width:auto"> Ya estaba entregado antes de usar la app (no descontar de la caja)</label>
+      <div id="previa" aria-live="polite"></div>${pie('Entregar préstamo')}</form>`);
+    const f = $('form', dlg), quien = $('#quien', dlg), opciones = $('#opciones', dlg);
+    const lista = () => {
+      const q = normal(quien.value);
+      opciones.innerHTML = db.clientes.filter(c => normal(c.nombre + ' ' + c.documento).includes(q))
+        .map(c => `<button type="button" data-cliente="${c.id}">${esc(c.nombre)} · ${esc(c.documento)}</button>`).join('') || '<p class="vacio">Sin coincidencias.</p>';
+      opciones.hidden = false;
+    };
+    quien.oninput = () => { f.clienteId.value = ''; lista(); };
+    opciones.onclick = ev => {
+      const b = ev.target.closest('[data-cliente]');
+      if (!b) return;
+      f.clienteId.value = b.dataset.cliente; quien.value = cliente(b.dataset.cliente).nombre; opciones.hidden = true;
+    };
+    lista();
+    const armar = d => {
+      const capital = centavos(d.capital), tasa = Number(d.tasa), n = Number(d.n), gastos = centavos(d.gastos || 0);
+      if (!(capital > 0) || !Number.isInteger(n) || n < 1 || n > 360 || !(gastos >= 0 && gastos < capital) || !d.fecha || !d.primerVto) return null;
+      const tablaElegida = db.tablas[d.metodo];
+      let totalFijo;
+      if (tablaElegida) {
+        if (!tablaElegida.totales[n]) return null;
+        totalFijo = Math.round(tablaElegida.totales[n] * capital / BASE);
+      } else if (d.metodo === 'manual') {
+        totalFijo = centavos(d.cuota) * n;
+        if (!(totalFijo > 0)) return null;
+      } else if (d.tasa === '' || !(tasa >= 0)) return null;
+      const cuotas = Core.plan({ capital, tasaMensual: tasa, n, freq: d.freq, metodo: d.metodo, primerVto: d.primerVto, totalFijo });
+      return { capital, tasa, n, gastos, cuotas, total: cuotas.reduce((s, c) => s + c.importe, 0), costo: Core.costoAnual(capital - gastos, cuotas, d.freq) };
+    };
+    const previa = () => {
+      const x = armar(Object.fromEntries(new FormData(f)));
+      $('#previa', dlg).innerHTML = x ? `<div class="tarjetas">${tarjeta('Cuota', plata(x.cuotas[0].importe))}${tarjeta('Total a devolver', plata(x.total))}${tarjeta('Costo efectivo anual', x.costo.toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' %')}</div>
+        <p class="nota">Capital: ${plata(x.capital - x.gastos)}. Última cuota: ${dia(x.cuotas.at(-1).vto)}. El costo anual no incluye impuestos.</p>` : '';
+    };
+    f.addEventListener('input', previa);
+    f.addEventListener('change', previa);
+    alEnviar(d => {
+      if (!d.clienteId) return 'Elegí un cliente de la lista.';
+      const x = armar(d);
+      if (!x) return db.tablas[d.metodo] ? 'Revisá el capital y las fechas, y que la tabla tenga esa cantidad de cuotas.' : 'Revisá capital, interés o cuota, cantidad, gastos y fechas.';
+      const cobradoAntes = centavos(d.cobradoAntes || 0), historico = d.historico === 'on';
+      if (cobradoAntes < 0 || cobradoAntes > x.total) return 'Lo ya cobrado no puede superar el total.';
+      if (cobradoAntes && !historico) return 'Si ya cobraste algo, marcá que estaba entregado antes.';
+      if (!historico && d.primerVto < d.fecha) return 'El primer vencimiento no puede ser anterior a la entrega.';
+      const falta = x.capital - x.gastos - saldoCaja();
+      if (!historico && falta > 0 && !confirm(`La caja no alcanza: faltan ${plata(falta)}. ¿Entregar igual?`)) return;
+      db.prestamos.push({ id: id(), numero: siguiente(db.prestamos), clienteId: d.clienteId, fecha: d.fecha, capital: x.capital, gastos: x.gastos,
+        tasa: x.tasa, freq: d.freq, metodo: d.metodo, costoAnual: x.costo, cuotas: x.cuotas,
+        producto: d.producto.trim(), recargoDia: centavos(d.recargoDia || 0), cobradoAntes, historico });
+      terminar('Préstamo registrado.');
+    });
+  },
+
+  detalle(pid) {
+    const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId);
+    abrir(`<h2>Préstamo N.º ${p.numero} · ${esc(c.nombre)}</h2>
+      <p class="nota">${p.producto ? esc(p.producto) + '. ' : ''}Capital ${plata(p.capital)}, ${esc(formaDe(p))}. ${p.notas ? esc(p.notas) + '. ' : ''}Costo efectivo anual: ${p.costoAnual.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %.</p>
+      ${tabla(['Cuota N.º', 'Vence', 'Importe', 'Saldo', 'Estado'], e.cuotas.map(q => `<tr><td>${q.n}</td><td>${dia(q.vto)}</td><td class="num">${plata(q.importe)}</td><td class="num">${plata(q.saldo)}</td>
+        <td>${p.anulado ? '-' : q.saldo === 0 ? 'Pagada' : q.atraso ? `<span class="chip mora">Vencida</span>` : q.abonado ? 'Pago parcial' : 'Pendiente'}</td></tr>`), '')}
+      <div class="acciones no-imprimir" style="margin-top:12px">${!p.anulado && !db.pagos.some(g => g.prestamoId === p.id && !g.anulado) ? `<button class="peligro" data-accion="anular-prestamo" data-id="${p.id}">Anular préstamo</button>` : ''}
+      <button data-accion="imprimir">Imprimir</button><button data-accion="cerrar">Cerrar</button></div>`);
+  },
+
+  cobrar(pid) {
+    const p = db.prestamos.find(x => x.id === pid), e = est(p), h = hoy();
+    const debe = e.cuotas.filter(q => q.vto <= h).reduce((s, q) => s + q.saldo, 0) || e.proxima.saldo;
+    abrir(`<form><h2>Cobrar a ${esc(cliente(p.clienteId).nombre)}</h2><p class="nota">Préstamo N.º ${p.numero}. Saldo total: ${plata(e.saldo)}.${p.recargoDia && e.atraso ? ` Recargo de referencia: ${e.atraso} días × ${plata(p.recargoDia)} = ${plata(e.atraso * p.recargoDia)}.` : ''}</p><div class="campos">
+      ${campo('Importe a cuotas ($)', 'importe', debe / 100, 'type="number" min="0.01" step="0.01" required')}
+      ${campo('Recargo cobrado aparte ($)', 'recargo', '0', 'type="number" min="0" step="0.01"')}
+      ${campo('Fecha', 'fecha', h, 'type="date" required')}
+      <label>Medio de pago<select name="medio"><option>Efectivo</option><option>Transferencia</option><option>Billetera virtual</option></select></label></div>${pie('Registrar cobro')}</form>`);
+    alEnviar(d => {
+      const importe = centavos(d.importe), recargo = centavos(d.recargo || 0), saldo = est(p).saldo;
+      if (!(importe > 0) || !(recargo >= 0) || !d.fecha) return 'Completá importe y fecha.';
+      if (importe > saldo) return `El importe supera el saldo (${plata(saldo)}).`;
+      if (d.fecha > hoy() || d.fecha < p.fecha) return 'La fecha debe estar entre la entrega y hoy.';
+      const pago = { id: id(), numero: siguiente(db.pagos), prestamoId: p.id, fecha: d.fecha, importe, recargo, medio: d.medio };
+      db.pagos.push(pago);
+      if (guardar()) avisar('Cobro registrado.');
+      pintar();
+      acciones.recibo(pago.id);
+    });
+  },
+
+  recibo(gid) {
+    const g = db.pagos.find(x => x.id === gid), p = db.prestamos.find(x => x.id === g.prestamoId), c = cliente(p.clienteId);
+    // Saldo tal como quedó después de este recibo.
+    const saldo = p.cuotas.reduce((s, q) => s + q.importe, 0) - (p.cobradoAntes || 0) - db.pagos.filter(x => x.prestamoId === p.id && !x.anulado && x.numero <= g.numero).reduce((s, x) => s + x.importe, 0);
+    const total = g.importe + (g.recargo || 0);
+    const proxima = est(p).proxima;
+    const filas = [['Recibido de', c.nombre], c.documento && ['Documento', c.documento], p.producto && ['Producto', p.producto], ['Préstamo', 'N.º ' + p.numero],
+      ['Medio de pago', g.medio], g.recargo && ['Recargo incluido', plata(g.recargo)], ['Saldo restante', plata(saldo)], proxima && ['Próximo vencimiento', dia(proxima.vto)]].filter(Boolean);
+    const texto = `Comprobante de pago N.º ${g.numero}\nFecha: ${dia(g.fecha)}\nImporte recibido: ${plata(total)}\n` + filas.map(([a, b]) => `${a}: ${b}`).join('\n');
+    abrir(`<div class="compro"><header><b>Mis Préstamos</b>Comprobante de pago N.º ${g.numero} · ${dia(g.fecha)}</header>
+      <div><small>Importe recibido</small><strong>${plata(total)}</strong>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}<footer>Firma</footer></div></div>
+      <div class="acciones no-imprimir" style="margin-top:12px"><button data-accion="imprimir">Imprimir o PDF</button>
+      <a class="boton" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa(c.telefono, texto))}">Enviar por WhatsApp</a><button class="principal" data-accion="cerrar">Listo</button></div>`);
+  },
+
+  aviso(pid) {
+    const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId), h = hoy();
+    if (!Core.waNumero(c.telefono)) { avisar('Falta un celular válido: característica y número, 10 dígitos.'); return acciones.cliente(c.id); }
+    const q = e.proxima, debe = e.cuotas.filter(x => x.vto <= h).reduce((s, x) => s + x.saldo, 0);
+    const vencidas = e.cuotas.filter(x => x.atraso > 0).length;
+    const que = vencidas > 1 ? `tenés ${vencidas} cuotas pendientes por ${plata(debe)}; la más antigua venció el ${dia(q.vto)}`
+      : `la cuota ${q.n} de ${p.cuotas.length}, de ${plata(debe)}, ${q.atraso ? 'venció el ' + dia(q.vto) : 'vence hoy'}`;
+    abrirEnlace(enlaceWa(c.telefono, `Hola ${c.nombre.split(' ')[0]}, ¿cómo estás? Te recuerdo que ${que}. Si ya la pagaste, avisame y lo registro. Si necesitás coordinar, escribime. Gracias.`));
+    p.ultimoAviso = h;
+    if (guardar()) pintar();
+  },
+
+  async link() {
+    if (!Hoja.config) { avisar('Primero conectá Google Sheets.'); location.hash = 'datos'; return; }
+    abrir('<h2>Link para completar datos</h2><p>Creando el link…</p>');
+    try {
+      const { token } = await Hoja.api('crearLink');
+      const url = new URL('formulario.html', location.href);
+      url.hash = new URLSearchParams({ u: Hoja.config.url, t: token }).toString();
+      const soloAca = ['localhost', '127.0.0.1', ''].includes(url.hostname);
+      abrir(`<h2>Link para completar datos</h2><p class="nota">Sirve una sola vez y vence en 7 días.${soloAca ? ' <b>Todavía solo abre en esta computadora:</b> va a funcionar para otros cuando la app esté en GitHub.' : ''}</p>
+        <input readonly id="enlace" aria-label="Link" value="${esc(url.href)}"><div class="acciones" style="margin-top:12px"><button data-accion="copiar">Copiar</button>
+        <a class="boton principal" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa('', 'Hola, completá tus datos acá: ' + url.href))}">Enviar por WhatsApp</a><button data-accion="cerrar">Cerrar</button></div>`);
+    } catch (e) { abrir(`<h2>Link para completar datos</h2><p class="error">No se pudo crear. ${esc(e.message)}</p><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`); }
+  },
+  copiar() { navigator.clipboard.writeText($('#enlace').value).then(() => avisar('Link copiado.'), () => $('#enlace').select()); },
+
+  async foto(ref) {
+    const [sid, cual] = ref.split(':');
+    abrir('<p>Cargando foto…</p>');
+    try {
+      const r = await Hoja.api('foto', { id: sid, cual });
+      abrir(`<img class="foto-grande" alt="Foto: ${esc(cual)}" src="data:image/jpeg;base64,${esc(r.foto)}"><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`);
+    } catch (e) { abrir(`<p class="error">${esc(e.message)}</p><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`); }
+  },
+  async aprobar(sid) {
+    const s = pendientes.find(x => x.id === sid);
+    const limpio = v => String(v || '').replace(/[^a-z0-9]/gi, '');
+    const existe = db.clientes.find(c => c.id !== 's' + sid && limpio(c.documento) === limpio(s.documento));
+    if (existe && !confirm(`Ya existe ${existe.nombre} con ese documento. ¿Actualizar su ficha con estos datos?`)) return;
+    const datos = { nombre: s.nombre, documento: s.documento, telefono: s.telefono, direccion: s.direccion,
+      garante: { nombre: s.garante, documento: '', telefono: s.garanteTelefono } };
+    if (existe) Object.assign(existe, datos);
+    else if (!cliente('s' + sid)) db.clientes.push({ id: 's' + sid, notas: 'Cargado por formulario', ...datos });
+    if (!guardar()) return;
+    try { await Hoja.api('resolver', { id: sid, estado: 'aprobada' }); avisar('Aprobado: ya es cliente.'); }
+    catch (e) { avisar('El cliente se guardó; falta marcar la solicitud. ' + e.message); }
+    pintar();
+  },
+  async rechazar(sid) {
+    if (!confirm('¿Rechazar la solicitud? Las fotos van a la papelera de tu Drive.')) return;
+    try { await Hoja.api('resolver', { id: sid, estado: 'rechazada' }); avisar('Solicitud rechazada.'); }
+    catch (e) { avisar(e.message); }
+    pintar();
+  },
+  sincronizar: async () => { await Hoja.sincronizar(); avisar(Hoja.mensaje || 'Sincronizado.'); },
+  desconectar() {
+    if (!confirm('¿Desconectar este dispositivo? Los datos quedan acá y en la hoja.')) return;
+    Hoja.desconectar(); pintar();
+  },
+
+  movimiento() {
+    abrir(`<form><h2>Movimiento de caja</h2><div class="campos">
+      <label>Tipo<select name="tipo"><option value="1">Ingreso</option><option value="-1">Egreso</option></select></label>
+      ${campo('Importe ($)', 'importe', '', 'type="number" min="0.01" step="0.01" required')}
+      ${campo('Concepto', 'concepto', '', 'required')}${campo('Fecha', 'fecha', hoy(), 'type="date" required')}</div>${pie('Guardar movimiento')}</form>`);
+    alEnviar(d => {
+      const importe = centavos(d.importe);
+      if (!(importe > 0) || !d.concepto.trim() || !d.fecha) return 'Completá todos los campos.';
+      db.movimientos.push({ id: id(), fecha: d.fecha, concepto: d.concepto.trim(), importe: importe * Number(d.tipo) });
+      terminar('Movimiento guardado.');
+    });
+  },
+
+  'anular-pago'(gid) {
+    const g = db.pagos.find(x => x.id === gid);
+    if (!confirm(`¿Anular el recibo ${g.numero} por ${plata(g.importe + (g.recargo || 0))}? El saldo vuelve a quedar pendiente.`)) return;
+    g.anulado = true; terminar('Recibo anulado.');
+  },
+  'anular-prestamo'(pid) {
+    const p = db.prestamos.find(x => x.id === pid);
+    if (!confirm(`¿Anular el préstamo N.º ${p.numero}? Se quita también su salida de caja.`)) return;
+    p.anulado = true; terminar('Préstamo anulado.');
+  },
+  imprimir: () => window.print(),
+  exportar() {
+    db.respaldo = hoy(); guardar();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(db)], { type: 'application/json' }));
+    a.download = `respaldo-prestamos-${hoy()}.json`;
+    a.click(); URL.revokeObjectURL(a.href); pintar();
+  },
+};
+
+async function restaurar(archivo) {
+  if (!archivo) return;
+  try {
+    const nuevo = { ...VACIA(), ...JSON.parse(await archivo.text()) };
+    if (!['clientes', 'prestamos', 'pagos', 'movimientos'].every(k => Array.isArray(nuevo[k]))
+      || !nuevo.prestamos.every(p => Array.isArray(p.cuotas) && nuevo.clientes.some(c => c.id === p.clienteId))
+      || !nuevo.pagos.every(g => nuevo.prestamos.some(p => p.id === g.prestamoId))) throw 0;
+    if (!confirm(`El respaldo tiene ${nuevo.clientes.length} clientes y ${nuevo.prestamos.length} préstamos. Reemplaza todo lo actual. ¿Continuar?`)) return;
+    db = nuevo; datosRotos = false; Hoja.reemplazar(); guardar(); pintar(); avisar('Respaldo restaurado.');
+  } catch { avisar('El archivo no es un respaldo válido.'); }
+}
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-accion]');
+  if (b) acciones[b.dataset.accion](b.dataset.id);
+});
+addEventListener('hashchange', () => { cerrar(); pintar(); });
+addEventListener('online', () => Hoja.sincronizar());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Hoja.sincronizar(); });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+pintar();
+Hoja.sincronizar();

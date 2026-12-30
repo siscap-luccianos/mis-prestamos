@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Tus datos</title>
+<link rel="stylesheet" href="estilos.css">
+<style>
+main{max-width:480px}header{background:var(--acento);color:#fff}
+label{margin-bottom:10px}
+.foto{display:flex;justify-content:space-between;align-items:center;gap:10px;border:2px dashed var(--oro);border-radius:12px;background:var(--caja);padding:14px;margin-bottom:10px;color:var(--texto);font-size:15px;cursor:pointer}
+.foto.ok{border:2px solid var(--acento);background:var(--bienf)}
+.foto input{position:absolute;opacity:0;width:1px;height:1px}
+.foto:focus-within{outline:2px solid var(--oro)}
+.foto img{width:56px;height:40px;object-fit:cover;border-radius:6px}
+#enviar{width:100%;padding:14px;background:var(--oro);border-color:var(--oro);color:var(--sobre-oro);font-weight:600}
+</style>
+</head>
+<body>
+<header><strong>Tus datos</strong></header>
+<main>
+<p id="estado" role="status">Comprobando el link…</p>
+<form id="f" hidden novalidate>
+  <label>Nombre y apellido<input name="nombre" autocomplete="name" maxlength="100"></label>
+  <label>DNI<input name="documento" inputmode="numeric" maxlength="20"></label>
+  <label>Celular (WhatsApp)<input name="telefono" type="tel" autocomplete="tel" maxlength="30"></label>
+  <label>Dirección<input name="direccion" autocomplete="street-address" maxlength="150"></label>
+  <label>Nombre del garante (si tenés)<input name="garante" maxlength="100"></label>
+  <label>Celular del garante<input name="garanteTelefono" type="tel" maxlength="30"></label>
+  <h2>Fotos</h2>
+  <label class="foto"><span>DNI, frente</span><small>Elegir foto</small><input type="file" accept="image/*" data-foto="frente"></label>
+  <label class="foto"><span>DNI, dorso</span><small>Elegir foto</small><input type="file" accept="image/*" data-foto="dorso"></label>
+  <label class="foto"><span>Boleta de un servicio</span><small>Elegir foto</small><input type="file" accept="image/*" data-foto="servicio"></label>
+  <label style="margin:14px 0"><input type="checkbox" name="acepta" style="width:auto"> Autorizo que se guarden mis datos, las fotos y los datos de mi garante para evaluar y gestionar el préstamo.</label>
+  <p class="error" id="error" aria-live="polite"></p>
+  <button id="enviar">Enviar datos</button>
+</form>
+</main>
+<script>
+const P = new URLSearchParams(location.hash.slice(1)), url = P.get('u') || '', token = P.get('t') || '';
+const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+const valida = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url) || (local && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(url));
+const f = document.getElementById('f'), estado = document.getElementById('estado'), error = document.getElementById('error'), fotos = {};
+const pedir = q => fetch(url, { method: 'POST', body: JSON.stringify(q) }).then(r => r.json());
+
+(async () => {
+  try {
+    if (!valida || !token || !(await pedir({ accion: 'linkValido', token })).valido) throw 0;
+    estado.textContent = ''; f.hidden = false;
+  } catch { estado.textContent = 'Este link no es válido, venció o ya se usó. Pedí uno nuevo.'; }
+})();
+
+// Achica la foto en el teléfono para que suba rápido.
+async function achicar(archivo) {
+  const img = await createImageBitmap(archivo, { imageOrientation: 'from-image' });
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', .75);
+}
+document.querySelectorAll('[data-foto]').forEach(i => i.onchange = async () => {
+  const caja = i.closest('.foto'), nombre = i.dataset.foto;
+  if (!i.files[0]) return;
+  try {
+    const dato = await achicar(i.files[0]);
+    fotos[nombre] = dato.split(',')[1];
+    caja.classList.add('ok'); caja.querySelector('small').textContent = 'Cambiar'; error.textContent = '';
+    caja.querySelector('img')?.remove();
+    const v = new Image(); v.src = dato; v.alt = ''; caja.querySelector('small').before(v);
+  } catch { delete fotos[nombre]; caja.classList.remove('ok'); error.textContent = 'No se pudo leer esa foto. Probá sacarla de nuevo.'; }
+});
+
+f.onsubmit = async ev => {
+  ev.preventDefault();
+  const d = Object.fromEntries([...new FormData(f)]);
+  if (['nombre', 'documento', 'telefono', 'direccion'].some(k => !d[k].trim())) return error.textContent = 'Completá nombre, DNI, celular y dirección.';
+  if (!fotos.frente || !fotos.dorso || !fotos.servicio) return error.textContent = 'Faltan fotos: DNI frente, dorso y un servicio.';
+  if (!d.acepta) return error.textContent = 'Para enviar tenés que aceptar la autorización.';
+  const b = document.getElementById('enviar');
+  b.disabled = true; b.textContent = 'Enviando…'; error.textContent = '';
+  try {
+    const r = await pedir({ accion: 'enviar', token, datos: d, fotos, acepta: true });
+    if (!r.ok) throw new Error(r.error);
+    f.hidden = true; estado.textContent = 'Listo, recibimos tus datos. Ya podés cerrar esta página.';
+  } catch (e) {
+    error.textContent = e.message && !(e instanceof TypeError) ? e.message : 'No se pudo enviar. Revisá tu conexión y probá de nuevo.';
+    b.disabled = false; b.textContent = 'Enviar datos';
+  }
+};
+</script>
+</body>
+</html>
