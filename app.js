@@ -325,6 +325,11 @@ function pedirBorrado(encabezado, prestamos, clienteId) {
     terminar(clienteId ? 'Cliente eliminado.' : 'Préstamo eliminado.');
   });
 }
+// Las mismas cuatro cifras, con los mismos nombres, en todos los comprobantes.
+const montos = (p, e) => {
+  const total = p.cuotas.reduce((s, q) => s + q.importe, 0);
+  return [['Monto entregado', plata(p.capital)], ['Total a devolver', plata(total)], ['Abonado', plata(e.pagado)], ['Saldo a pagar', plata(p.anulado ? 0 : e.saldo)]];
+};
 function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
 
 let pendientes = null;
@@ -614,19 +619,45 @@ const acciones = {
     };
   },
 
+  // Corrige un préstamo ya aprobado; los pagos cargados se aplican sobre las cuotas nuevas.
+  editar(pid) {
+    const p = db.prestamos.find(x => x.id === pid);
+    const numero = (name, v, rotulo) => `<input type="number" name="${name}" value="${v / 100}" min="1" step="0.01" inputmode="decimal" aria-label="${rotulo}" required>`;
+    abrir(`<form><h2>Editar préstamo · ${esc(cliente(p.clienteId).nombre)}</h2><div class="campos">
+      <label>Monto entregado ($)${numero('capital', p.capital, 'Monto entregado')}</label>
+      ${campo('Fecha de entrega', 'fecha', p.fecha, 'type="date" required')}</div>
+      ${p.cuotas.map((q, i) => `<div class="editar-cuota"><span>Cuota ${i + 1}</span><input type="date" name="vto${i}" value="${q.vto}" aria-label="Vencimiento de la cuota ${i + 1}" required>${numero('imp' + i, q.importe, 'Importe de la cuota ' + (i + 1))}</div>`).join('')}
+      ${pie('Guardar y compartir')}</form>`);
+    alEnviar(d => {
+      const capital = centavos(d.capital), cuotas = p.cuotas.map((q, i) => ({ ...q, vto: d['vto' + i], importe: centavos(d['imp' + i]) }));
+      const total = cuotas.reduce((s, q) => s + q.importe, 0);
+      if (!(capital > 0) || !d.fecha || cuotas.some(q => !q.vto || !(q.importe > 0))) return 'Completá montos y fechas.';
+      if (cuotas.some((q, i) => (i && q.vto <= cuotas[i - 1].vto) || (!p.historico && q.vto < d.fecha))) return 'Las fechas tienen que ir en orden y no pueden ser anteriores a la entrega.';
+      if (total < capital) return 'El total a devolver no puede ser menor que lo entregado.';
+      if (total < est(p).pagado) return `Ya te abonó ${plata(est(p).pagado)}: el total no puede ser menor.`;
+      // Si cambian los montos, deja de ser "interés x %": pasa a cuota acordada.
+      if (capital !== p.capital || cuotas.some((q, i) => q.importe !== p.cuotas[i].importe)) Object.assign(p, { metodo: 'manual', tasa: 0, porCuota: false });
+      Object.assign(p, { capital, fecha: d.fecha, cuotas, costoAnual: Core.costoAnual(capital - (p.gastos || 0), cuotas, p.freq) });
+      if (!guardar()) return;
+      pintar(); acciones.detalle(pid); avisar('Préstamo corregido.');
+      [...dlg.querySelectorAll('#botones-pdf button')].find(b => b.textContent.startsWith('Compartir'))?.click();
+    });
+  },
+
   detalle(pid) {
     const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId);
     abrir(`<h2>Préstamo · ${esc(c.nombre)}</h2>
-      <p class="nota">${p.producto ? esc(p.producto) + '. ' : ''}Capital ${plata(p.capital)}, ${esc(formaDe(p))}. ${p.notas ? esc(p.notas) + '. ' : ''}Costo efectivo anual: ${p.costoAnual.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %.</p>
+      <p class="nota">${p.producto ? esc(p.producto) + '. ' : ''}${esc(formaDe(p))}. ${p.notas ? esc(p.notas) + '. ' : ''}Costo efectivo anual: ${p.costoAnual.toLocaleString('es-AR', { maximumFractionDigits: 1 })} %.</p>
+      <div class="montos">${montos(p, e).map(([a, b]) => `<p><span>${a}</span><b>${b}</b></p>`).join('')}</div>
       ${tabla(['Cuota N.º', 'Vence', 'Importe', 'Saldo', 'Estado', ''], e.cuotas.map(q => `<tr><td>${q.n}</td><td>${dia(q.vto)}</td><td class="num">${plata(q.importe)}</td><td class="num">${plata(q.saldo)}</td>
         <td>${p.anulado ? '-' : q.saldo === 0 ? 'Pagada' : q.atraso ? `<span class="chip mora">Vencida</span>` : q.abonado ? 'Pago parcial' : 'Pendiente'}</td><td><button data-accion="cuota" data-id="${p.id}:${q.n}">Comprobante</button></td></tr>`), '')}
       <div class="acciones no-imprimir" style="margin-top:12px">${!p.anulado && !db.pagos.some(g => g.prestamoId === p.id && !g.anulado) ? `<button class="peligro" data-accion="anular-prestamo" data-id="${p.id}">Anular préstamo</button>` : ''}
       <button class="peligro" data-accion="eliminar-prestamo" data-id="${p.id}">Eliminar préstamo</button>
-      ${p.anulado ? '' : `<button class="principal" data-accion="cobrar" data-id="${p.id}">Ajustar pagos</button>`}<span id="botones-pdf" class="acciones"></span><button data-accion="cerrar">Cerrar</button></div>`);
+      ${p.anulado ? '' : `<button data-accion="editar" data-id="${p.id}">Editar</button><button class="principal" data-accion="cobrar" data-id="${p.id}">Ajustar pagos</button>`}<span id="botones-pdf" class="acciones"></span><button data-accion="cerrar">Cerrar</button></div>`);
     const archivo = normal(c.nombre).replace(/[^a-z0-9]+/g, '-');
     botonesPdf(`cuotas-${archivo}.pdf`, { titulo: 'Plan de cuotas', subtitulo: c.nombre,
-      destacado: ['Saldo', plata(p.anulado ? 0 : e.saldo)],
-      filas: e.cuotas.map(q => [`Cuota ${q.n} · vence ${dia(q.vto)} · ${plata(q.importe)}`, p.anulado ? 'Anulado' : q.saldo === 0 ? 'Pagada' : `Debe ${plata(q.saldo)}${q.atraso ? ' (vencida)' : ''}`]) }, 'cuotas');
+      destacado: ['Saldo a pagar', plata(p.anulado ? 0 : e.saldo)],
+      filas: montos(p, e).slice(0, 3).concat(e.cuotas.map(q => [`Cuota ${q.n} · vence ${dia(q.vto)} · ${plata(q.importe)}`, p.anulado ? 'Anulado' : q.saldo === 0 ? 'Pagada' : `Debe ${plata(q.saldo)}${q.atraso ? ' (vencida)' : ''}`])) }, 'cuotas');
   },
 
   cuota(ref) {
@@ -634,13 +665,13 @@ const acciones = {
     const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId), q = e.cuotas[n - 1];
     const estado = p.anulado ? ['Anulado', '0.37 0.42 0.39'] : q.saldo === 0 ? ['Pagada', '0 0.55 0.32'] : q.atraso ? ['Vencida', '0.65 0.17 0.17']
       : q.abonado ? [`Pago parcial, faltan ${plata(q.saldo)}`, '0.48 0.31 0.03'] : ['Pendiente', '0.48 0.31 0.03'];
-    const filas = [['Cuota', `${q.n} de ${p.cuotas.length}`], ['Vence', dia(q.vto)], ['Saldo a pagar', plata(p.anulado ? 0 : e.saldo)],
+    const filas = [['Cuota', `${q.n} de ${p.cuotas.length}`], ['Vence', dia(q.vto)], ...montos(p, e).slice(1),
       ['Cuotas restantes', String(p.anulado ? 0 : e.cuotas.filter(x => x.saldo > 0).length)], ['Estado', ...estado]];
     abrir(`<div class="compro"><header><b>Detalle de cuota</b>${dia(hoy())}</header>
-      <div><small>Préstamo</small><strong>${plata(p.capital)}</strong><p><b>${esc(c.nombre)}</b></p>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}</div></div>
+      <div><small>Monto entregado</small><strong>${plata(p.capital)}</strong><p><b>${esc(c.nombre)}</b></p>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}</div></div>
       <div class="acciones" style="margin-top:12px"><button data-accion="detalle" data-id="${p.id}">Volver</button><span id="botones-pdf" class="acciones"></span></div>`);
     botonesPdf(`cuota-${q.n}-${normal(c.nombre).replace(/[^a-z0-9]+/g, '-')}.pdf`, { titulo: 'Detalle de cuota', subtitulo: dia(hoy()),
-      destacado: ['Préstamo', plata(p.capital)], nombre: c.nombre, filas, icono: q.saldo === 0 && !p.anulado ? 'ok' : undefined });
+      destacado: ['Monto entregado', plata(p.capital)], nombre: c.nombre, filas, icono: q.saldo === 0 && !p.anulado ? 'ok' : undefined });
   },
 
   cobrar(pid) {
@@ -702,7 +733,9 @@ const acciones = {
     // Saldo tal como quedó después de este recibo.
     const saldo = p.cuotas.reduce((s, q) => s + q.importe, 0) - (p.cobradoAntes || 0) - db.pagos.filter(x => x.prestamoId === p.id && !x.anulado && x.numero <= g.numero).reduce((s, x) => s + x.importe, 0);
     const total = g.importe + (g.recargo || 0);
-    const filas = [['Recibido de', c.nombre], ['Medio de pago', g.medio], ['Saldo restante', plata(saldo)]];
+    const devolver = p.cuotas.reduce((s, q) => s + q.importe, 0);
+    const filas = [['Recibido de', c.nombre], ['Medio de pago', g.medio], ['Monto entregado', plata(p.capital)], ['Total a devolver', plata(devolver)],
+      ['Abonado', plata(devolver - saldo)], ['Saldo a pagar', plata(saldo)]];
     const texto = `Comprobante de pago N.º ${g.numero}\nFecha: ${dia(g.fecha)}\nImporte recibido: ${plata(total)}\n` + filas.map(([a, b]) => `${a}: ${b}`).join('\n');
     abrir(`<div class="compro"><header><b>Comprobante de pago</b>N.º ${g.numero} · ${dia(g.fecha)}</header>
       <div><small>Importe recibido</small><strong>${plata(total)}</strong>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}<footer>Firma</footer></div></div>

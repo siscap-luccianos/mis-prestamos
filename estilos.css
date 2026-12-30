@@ -70,6 +70,8 @@ form[hidden]{display:none}
 .ingreso{background:var(--acento);color:#fff;border-radius:16px;padding:16px 18px}.ingreso b{display:block;font:500 34px var(--serif)}
 .selector-dia{display:flex;gap:8px;margin:12px 0 8px}.selector-dia input{flex:1;min-width:0;text-align:center}.selector-dia button{width:48px;font-size:22px;padding:0}
 .del-dia{display:flex;justify-content:space-between;margin:12px 2px 6px;font-weight:600}
+.montos p{display:flex;justify-content:space-between;margin:0;padding:6px 0;border-bottom:1px solid var(--borde)}.montos{margin-bottom:12px}
+.editar-cuota{display:grid;grid-template-columns:auto minmax(0,1.3fr) minmax(0,1fr);gap:8px;align-items:center;margin-bottom:8px}.editar-cuota span{font-size:13px;color:var(--suave)}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}
