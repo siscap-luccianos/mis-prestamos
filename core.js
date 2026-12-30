@@ -7,6 +7,9 @@
     m: { nombre: 'Mensual', porMes: 1, porAnio: 12 },
   };
 
+  // Además de las fijas, 'cN' es un período libre: una cuota cada N días.
+  const frecuencia = f => FREQ[f] || { nombre: `Cada ${f.slice(1)} días`, porMes: 30 / f.slice(1), porAnio: 360 / f.slice(1), dias: Number(f.slice(1)) };
+
   const iso = d => d.toISOString().slice(0, 10);
   const fecha = s => new Date(s + 'T00:00:00Z');
 
@@ -22,7 +25,7 @@
         out.push(iso(x));
       } else {
         out.push(iso(d));
-        d.setUTCDate(d.getUTCDate() + (freq === 's' ? 7 : freq === 'q' ? 15 : 1));
+        d.setUTCDate(d.getUTCDate() + (freq === 's' ? 7 : freq === 'q' ? 15 : freq === 'd' ? 1 : frecuencia(freq).dias));
         if (freq === 'd' && d.getUTCDay() === 0) d.setUTCDate(d.getUTCDate() + 1);
       }
     }
@@ -31,7 +34,7 @@
 
   // Importe de cada cuota. tasaMensual en %. Cuotas redondeadas a pesos; la última ajusta.
   function plan({ capital, tasaMensual, n, freq, metodo, primerVto, totalFijo }) {
-    const i = tasaMensual / 100 / FREQ[freq].porMes;
+    const i = tasaMensual / 100 / frecuencia(freq).porMes;
     let total, cuota;
     if (totalFijo) {
       total = totalFijo;
@@ -62,7 +65,7 @@
       const va = cuotas.reduce((a, c, j) => a + c.importe / Math.pow(1 + r, j + 1), 0);
       if (va > entregado) lo = r; else hi = r;
     }
-    return (Math.pow(1 + lo, FREQ[freq].porAnio) - 1) * 100;
+    return (Math.pow(1 + lo, frecuencia(freq).porAnio) - 1) * 100;
   }
 
   // Los pagos se imputan a las cuotas más viejas primero.
@@ -139,14 +142,16 @@
         return n;
       });
     };
+    // Lo eliminado a propósito no vuelve desde otro dispositivo.
+    const vigente = x => !remoto.borrados?.[x.id] && !local.borrados?.[x.id];
     const tablaNueva = (local.tablasFecha || 0) >= (remoto.tablasFecha || 0) ? local : remoto;
     return {
       ...remoto, ...local, unidos,
       borrados: { ...remoto.borrados, ...local.borrados },
       vistas: { ...remoto.vistas, ...local.vistas },
-      clientes: juntar('clientes').filter(c => !unidos[c.id] && !remoto.borrados?.[c.id] && !local.borrados?.[c.id]),
-      prestamos: renumerar(juntar('prestamos').map(p => ({ ...p, clienteId: destino(p.clienteId) }))),
-      pagos: renumerar(juntar('pagos')),
+      clientes: juntar('clientes').filter(c => !unidos[c.id] && vigente(c)),
+      prestamos: renumerar(juntar('prestamos').filter(vigente).map(p => ({ ...p, clienteId: destino(p.clienteId) }))),
+      pagos: renumerar(juntar('pagos').filter(vigente)),
       movimientos: juntar('movimientos'),
       tablas: tablaNueva.tablas, tablasFecha: tablaNueva.tablasFecha,
     };
@@ -235,6 +240,6 @@
     return Uint8Array.from(out, ch => ch.charCodeAt(0));
   }
 
-  const api = { pdf, GOOGLE, perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
+  const api = { frecuencia, pdf, GOOGLE, perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

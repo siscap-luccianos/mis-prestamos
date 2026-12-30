@@ -49,7 +49,21 @@ textarea{min-height:120px;resize:vertical;field-sizing:content}
 .grupo summary::-webkit-details-marker{display:none}.grupo summary>span::before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--acento);margin-right:8px}
 .grupo summary small{font-weight:400;color:var(--suave)}.grupo summary small::after{content:' ▸'}.grupo[open] summary small::after{content:' ▾'}
 .grupo.mora summary>span::before{background:var(--mal)}.grupo.pagado summary>span::before,.grupo.anulado summary>span::before{background:var(--suave)}
-.fila[hidden],.grupo[hidden]{display:none}
+.fila[hidden],.grupo[hidden],.persona[hidden]{display:none}
+.persona{border-bottom:1px solid var(--borde)}.persona:last-child{border-bottom:0}.persona .cabeza{font-weight:600}.persona .sub{padding-left:14px}.persona .sub:last-child{border-bottom:0}
+.rotulo{font-size:13px;color:var(--suave);margin:0 0 4px}.rotulo+input+.formas{margin-top:0;flex-wrap:wrap}.rotulo+input+.formas button{flex:1 1 70px}
+.ajuste{display:flex;gap:6px}.ajuste input{text-align:center;flex:1;min-width:0}.ajuste button{width:48px;font-size:20px;padding:0}.interes .formas{margin:6px 0 0}.interes>label{margin-bottom:2px}
+#cada[hidden]{display:none}
+.trabado body>:not(#traba){visibility:hidden}
+#traba{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0;background:var(--acento);color:#fff;text-align:center;padding:24px}
+#traba[open]{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px}
+#traba h2{color:#fff;margin:0}#traba p{margin:0}
+.puntos{display:flex;gap:14px}.puntos span{width:13px;height:13px;border-radius:50%;border:1.5px solid var(--oro)}.puntos .f{background:var(--oro)}
+.aviso-pin{min-height:20px;color:#ffd9d9}
+.teclas{display:grid;grid-template-columns:repeat(3,72px);gap:12px}
+#traba button{background:#ffffff1a;color:#fff;border:0;border-radius:14px;min-height:56px}.teclas button{font-size:22px}.teclas [data-huella]{font-size:13px}
+#traba button.olvide{background:none;text-decoration:underline;min-height:40px}
+#traba form{display:flex;flex-direction:column;gap:8px;width:min(320px,100%)}#traba input{color:var(--texto);background:var(--caja)}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}

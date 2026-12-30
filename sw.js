@@ -1,6 +1,6 @@
 // Primero la red (para recibir cambios); sin conexión, la copia guardada. Nunca guarda archivos de datos.
-const CACHE = 'mis-prestamos-v20';
-const ARCHIVOS = ['./index.html', './estilos.css', './core.js', './sync.js', './formulario.html', './f.html', './app.js', './manifest.webmanifest', './icono-180.png', './icono-192.png', './icono-512.png'];
+const CACHE = 'mis-prestamos-v24';
+const ARCHIVOS = ['./index.html', './estilos.css', './core.js', './sync.js', './bloqueo.js', './formulario.html', './f.html', './app.js', './manifest.webmanifest', './icono-180.png', './icono-192.png', './icono-512.png'];
 const URLS = ARCHIVOS.map(a => new URL(a, self.location).href);
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
