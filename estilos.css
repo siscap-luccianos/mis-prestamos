@@ -30,6 +30,11 @@ label{display:block;font-size:13px;color:var(--suave)}
 .chip{font-size:12px;padding:2px 9px;border-radius:99px;background:var(--bienf)}
 .chip.mora{background:var(--malf);color:var(--mal)}.chip.hoy{background:var(--ojof);color:var(--ojo)}.chip.anulado{background:var(--borde)}.chip.negra{background:#2b1414;color:#fff}
 .filtros{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.filtros button{font-size:13px;padding:6px 12px}.filtros button[aria-pressed=true]{background:var(--acento);color:#fff}
+.aviso-nuevas{display:flex;justify-content:space-between;gap:12px;background:var(--oro);color:var(--sobre-oro);border-radius:14px;padding:14px 16px;margin-bottom:12px;font-weight:600;text-decoration:none}
+#nav a[data-n]{position:relative}#nav a[data-n]::after{content:attr(data-n);position:absolute;top:0;right:0;background:var(--mal);color:#fff;border-radius:9px;padding:0 5px;font-size:11px;line-height:16px}
+.solicitud{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:var(--caja);margin-bottom:8px;padding:14px}
+.solicitud.nueva{border-left:4px solid var(--oro)}.solicitud b,.solicitud small{display:block}.solicitud small{color:var(--suave)}
+.chip.oro{background:var(--oro);color:var(--sobre-oro)}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}

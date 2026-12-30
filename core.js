@@ -138,6 +138,7 @@
     return {
       ...remoto, ...local, unidos,
       borrados: { ...remoto.borrados, ...local.borrados },
+      vistas: { ...remoto.vistas, ...local.vistas },
       clientes: juntar('clientes').filter(c => !unidos[c.id] && !remoto.borrados?.[c.id] && !local.borrados?.[c.id]),
       prestamos: renumerar(juntar('prestamos').map(p => ({ ...p, clienteId: destino(p.clienteId) }))),
       pagos: renumerar(juntar('pagos')),

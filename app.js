@@ -80,7 +80,7 @@ const vistas = {
     const pendiente = db.respaldo !== h && db.prestamos.length;
     const porcentaje = saldo ? Math.round(vencido * 100 / saldo) : 0;
     const dato = (t, v) => `<span><small>${t}</small><b>${plata(v)}</b></span>`;
-    return `<section class="hero" aria-label="Resumen"><small>Total por cobrar</small><b>${plata(saldo)}</b>
+    return `<div id="nuevas" aria-live="polite"></div><section class="hero" aria-label="Resumen"><small>Total por cobrar</small><b>${plata(saldo)}</b>
       <div class="barra"><i style="width:${porcentaje}%"></i></div><small>${porcentaje} % está vencido</small>
       <div class="datos">${dato('En la calle', a.reduce((s, x) => s + x.e.capitalPendiente, 0))}${dato('Vencido', vencido)}${dato('Cobrado hoy', cobradoHoy)}${dato('Caja', saldoCaja())}</div></section>
       <div class="cta"><a class="boton oro" href="#cobros">Registrar cobro</a><button data-accion="nuevo-prestamo">Nuevo préstamo</button></div>
@@ -185,7 +185,9 @@ function pintar() {
     try { await Hoja.conectar(d.url.trim(), d.clave.trim()); avisar('Conectado.'); pintar(); }
     catch (e) { $('#error-conexion').textContent = e instanceof TypeError ? 'No se pudo conectar. Revisá la dirección.' : e.message; boton.disabled = false; }
   };
-  if (v === 'solicitudes' && Hoja.config) cargarSolicitudes();
+  dibujarSolicitudes();
+  // En Inicio se repinta seguido: ahí se consulta como mucho una vez por minuto.
+  if (v === 'solicitudes' || (v === 'panel' && Date.now() - traidas > 60000)) traerSolicitudes();
 }
 
 function abrir(html) {
@@ -206,7 +208,7 @@ function alEnviar(fn) {
 }
 function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
 
-let pendientes = [];
+let pendientes = null;
 let soloClientes = '';
 const enLista = c => `${c.nombre} está en tu lista negra${c.negra.motivo ? ': ' + c.negra.motivo : ''}.`;
 function textoPerfil(r) {
@@ -228,15 +230,28 @@ function pedido(s) {
   return (Number(s.monto) ? `<small class="nota">Pide</small><p style="font:28px var(--serif);margin:0">${plata(Number(s.monto) * 100)}</p><p class="nota">Tope del link: ${plata(Number(s.tope) * 100)}</p>` : '') +
     (c?.negra ? `<p class="error">${esc(enLista(c))}</p>` : c ? `<p class="${r.tipo === 'moras' ? 'error' : 'nota'}">Ya es cliente: ${esc(c.nombre)}. ${esc(textoPerfil(r))}</p>` : '<p class="nota">Cliente nuevo.</p>');
 }
-async function cargarSolicitudes() {
-  try {
-    pendientes = (await Hoja.api('solicitudes')).lista;
-    const caja = $('#solicitudes');
-    if (!caja) return;
-    caja.innerHTML = pendientes.map(s => `<div class="bloque-caja"><h2>${esc(s.nombre)}</h2>${pedido(s)}<p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado el ${dia(s.fecha.slice(0, 10))}</p>
-      <div class="minis">${[['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'Servicio']].map(([k, t]) => `<button data-accion="foto" data-id="${esc(s.id)}:${k}">${t}</button>`).join('')}</div>
-      <div class="acciones"><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button>${fichaDe(s)?.negra ? '' : `<button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button>`}</div></div>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
-  } catch (e) { const caja = $('#solicitudes'); if (caja) caja.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+let errorSolicitudes = '', traidas = 0;
+const esNueva = s => !db.vistas?.[s.id];
+const cuando = s => s.fecha.slice(0, 10) === hoy() ? 'hoy' : dia(s.fecha.slice(0, 10));
+// Pone el aviso de Inicio, el número del menú y la lista con lo último que se trajo de la hoja.
+function dibujarSolicitudes() {
+  const n = Hoja.config && pendientes ? pendientes.filter(esNueva).length : 0;
+  const enlace = $('#nav a[href="#clientes"]');
+  if (n) enlace.dataset.n = n; else delete enlace.dataset.n;
+  const aviso = $('#nuevas');
+  if (aviso) aviso.innerHTML = n ? `<a class="aviso-nuevas" href="#solicitudes"><span>${n === 1 ? '1 solicitud nueva' : n + ' solicitudes nuevas'}</span><span>Ver →</span></a>` : '';
+  const caja = $('#solicitudes');
+  if (!caja) return;
+  if (errorSolicitudes) caja.innerHTML = `<p class="error">${esc(errorSolicitudes)}</p>`;
+  else if (pendientes) caja.innerHTML = [...pendientes].reverse().map(s => `<button class="solicitud ${esNueva(s) ? 'nueva' : ''}" data-accion="ver" data-id="${esc(s.id)}">
+    <span><b>${esc(s.nombre)}</b><small>${Number(s.monto) ? 'Pide ' + plata(Number(s.monto) * 100) + ' · ' : ''}${cuando(s)}</small></span><span class="chip ${esNueva(s) ? 'oro' : ''}">${esNueva(s) ? 'Nueva' : 'Vista'}</span></button>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
+}
+async function traerSolicitudes() {
+  if (!Hoja.config) return;
+  traidas = Date.now();
+  try { pendientes = (await Hoja.api('solicitudes')).lista; errorSolicitudes = ''; }
+  catch (e) { errorSolicitudes = e.message; }
+  dibujarSolicitudes();
 }
 
 /* ---------- Acciones ---------- */
@@ -477,6 +492,15 @@ const acciones = {
   },
   copiar() { navigator.clipboard.writeText($('#enlace').value).then(() => avisar('Link copiado.'), () => $('#enlace').select()); },
 
+  ver(sid) {
+    const s = pendientes?.find(x => x.id === sid);
+    if (!s) return cerrar();
+    if (esNueva(s)) { db.vistas = { ...db.vistas, [sid]: true }; guardar(); dibujarSolicitudes(); }
+    abrir(`<h2>${esc(s.nombre)}</h2>${pedido(s)}<p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado: ${cuando(s)}</p>
+      <div class="minis">${[['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'Servicio']].map(([k, t]) => `<button data-accion="foto" data-id="${esc(s.id)}:${k}">${t}</button>`).join('')}</div>
+      <div class="acciones"><button data-accion="cerrar">Cerrar</button><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button>${fichaDe(s)?.negra ? '' : `<button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button>`}</div>`);
+  },
+
   async foto(ref) {
     const [sid, cual] = ref.split(':');
     abrir('<p>Cargando foto…</p>');
@@ -484,10 +508,10 @@ const acciones = {
       const r = await Hoja.api('foto', { id: sid, cual });
       if (r.foto.startsWith('JVBE')) {
         const enlace = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.foto), c => c.charCodeAt(0))], { type: 'application/pdf' }));
-        return abrir(`<p>Este adjunto es un PDF.</p><div class="acciones"><button data-accion="cerrar">Cerrar</button><a class="boton principal" target="_blank" rel="noopener" href="${enlace}">Abrir PDF</a></div>`);
+        return abrir(`<p>Este adjunto es un PDF.</p><div class="acciones"><button data-accion="ver" data-id="${esc(sid)}">Volver</button><a class="boton principal" target="_blank" rel="noopener" href="${enlace}">Abrir PDF</a></div>`);
       }
-      abrir(`<img class="foto-grande" alt="Foto: ${esc(cual)}" src="data:image/jpeg;base64,${esc(r.foto)}"><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`);
-    } catch (e) { abrir(`<p class="error">${esc(e.message)}</p><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`); }
+      abrir(`<img class="foto-grande" alt="Foto: ${esc(cual)}" src="data:image/jpeg;base64,${esc(r.foto)}"><div class="acciones"><button data-accion="ver" data-id="${esc(sid)}">Volver</button></div>`);
+    } catch (e) { abrir(`<p class="error">${esc(e.message)}</p><div class="acciones"><button data-accion="ver" data-id="${esc(sid)}">Volver</button></div>`); }
   },
   async aprobar(sid) {
     const s = pendientes.find(x => x.id === sid);
@@ -500,14 +524,16 @@ const acciones = {
       const garante = datos.garante.nombre ? { ...datos.garante, documento: existe.garante?.documento || '' } : existe.garante;
       Object.assign(existe, datos, { garante, notas: [existe.notas, nota].filter(Boolean).join(' · ') });
     } else if (!cliente('s' + sid)) db.clientes.push({ id: 's' + sid, notas: nota, ...datos });
+    cerrar();
     if (!guardar()) return;
-    try { await Hoja.api('resolver', { id: sid, estado: 'aprobada' }); avisar('Aprobado: ya es cliente.'); }
+    try { await Hoja.api('resolver', { id: sid, estado: 'aprobada' }); pendientes = pendientes.filter(x => x.id !== sid); avisar('Aprobado: ya es cliente.'); }
     catch (e) { avisar('El cliente se guardó; falta marcar la solicitud. ' + e.message); }
     pintar();
   },
   async rechazar(sid) {
     if (!confirm('¿Rechazar la solicitud? Las fotos van a la papelera de tu Drive.')) return;
-    try { await Hoja.api('resolver', { id: sid, estado: 'rechazada' }); avisar('Solicitud rechazada.'); }
+    cerrar();
+    try { await Hoja.api('resolver', { id: sid, estado: 'rechazada' }); pendientes = pendientes.filter(x => x.id !== sid); avisar('Solicitud rechazada.'); }
     catch (e) { avisar(e.message); }
     pintar();
   },
@@ -568,7 +594,9 @@ document.addEventListener('click', ev => {
 });
 addEventListener('hashchange', () => { cerrar(); pintar(); });
 addEventListener('online', () => Hoja.sincronizar());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) Hoja.sincronizar(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { Hoja.sincronizar(); traerSolicitudes(); } });
+setInterval(() => { if (!document.hidden) traerSolicitudes(); }, 120000);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 pintar();
 Hoja.sincronizar();
+traerSolicitudes();
