@@ -177,6 +177,9 @@
     return { ...base, tipo: 'cumple', tope: Math.round(ultimo * 1.5 / 100) * 100 };
   }
 
-  const api = { perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
+  // Dirección del script de Google. Al estar acá, el link del formulario solo lleva el código.
+  const GOOGLE = 'https://script.google.com/macros/s/AKfycbx_Z6-bWBM720xnXGLLhKf7LKfUjYu6lGSc6L53EJXC626RpQEz9Tmt6HNnPphK3SLKcw/exec';
+
+  const api = { GOOGLE, perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

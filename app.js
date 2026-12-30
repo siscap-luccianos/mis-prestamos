@@ -421,9 +421,9 @@ const acciones = {
       $('button.principal', f).disabled = true;
       try {
         const { token } = await Hoja.api('crearLink', { regla: { ...resto, tope } });
-        const url = new URL('formulario.html', location.href);
-        url.hash = new URLSearchParams({ u: Hoja.config.url, t: token }).toString();
-        const soloAca = ['localhost', '127.0.0.1', ''].includes(url.hostname);
+        const soloAca = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+        const url = new URL(soloAca ? 'f.html' : 'f', location.href);
+        url.hash = Hoja.config.url === Core.GOOGLE ? token : new URLSearchParams({ u: Hoja.config.url, t: token }).toString();
         abrir(`<h2>Link para completar datos</h2><p class="nota">${resto.fijo ? 'Monto fijo' : 'Puede pedir hasta'}: <b>${plata(tope * 100)}</b>. Sirve una sola vez y vence en 7 días.${soloAca ? ' <b>Todavía solo abre en esta computadora.</b>' : ''}</p>
           <input readonly id="enlace" aria-label="Link" value="${esc(url.href)}"><div class="acciones" style="margin-top:12px"><button data-accion="copiar">Copiar</button>
           <a class="boton principal" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa(telefono, 'Hola, completá tus datos acá: ' + url.href))}">Enviar por WhatsApp</a><button data-accion="cerrar">Cerrar</button></div>`);
