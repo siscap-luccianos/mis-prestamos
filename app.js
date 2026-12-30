@@ -80,7 +80,7 @@ const titulo = (t, extra = '') => `<div class="titulo"><h1>${t}</h1><div class="
 const buscador = texto => `<input class="buscar" type="search" id="buscar" placeholder="${texto}" aria-label="${texto}">`;
 function filtrar() {
   const b = $('#buscar'), mes = $('#mes');
-  // En Caja y Préstamos se suma lo que queda a la vista.
+  // En Caja se suma lo que queda a la vista.
   const sumar = () => {
     const total = $('#total');
     if (!total) return;
@@ -88,7 +88,18 @@ function filtrar() {
     const { uno = 'movimiento', varios = 'movimientos', suma = 'suma' } = total.dataset;
     total.textContent = `${vistas.length} ${vistas.length === 1 ? uno : varios} · ${suma} ${plata(vistas.reduce((s, tr) => s + Number(tr.dataset.importe), 0))}`;
   };
-  if (b) b.oninput = () => { app.querySelectorAll('tbody tr').forEach(tr => tr.hidden = !normal(tr.textContent).includes(normal(b.value))); sumar(); };
+  if (b) b.oninput = () => {
+    const q = normal(b.value), coincide = x => normal(x.textContent).includes(q);
+    app.querySelectorAll('tbody tr, .fila-p').forEach(x => x.hidden = !coincide(x));
+    // Al buscar se abren los grupos con coincidencias y se esconden los demás.
+    app.querySelectorAll('.grupo').forEach(g => {
+      g.dataset.antes ??= g.open ? '1' : '';
+      const hay = g.querySelectorAll('.fila-p:not([hidden])').length;
+      g.hidden = !hay; g.open = q ? !!hay : !!g.dataset.antes;
+      g.querySelector('.cuantos').textContent = hay;
+    });
+    sumar();
+  };
   if (mes) mes.onchange = () => { verCaja.mes = mes.value; pintar(); };
   for (const k of ['desde', 'hasta']) { const f = $('#' + k); if (f) f.onchange = () => { verPrestamos[k] = f.value; pintar(); }; }
   sumar();
@@ -156,18 +167,31 @@ const vistas = {
   },
   prestamos() {
     const { tipo, desde, hasta } = verPrestamos;
-    const filas = [...db.prestamos].reverse().map(p => ({ p, e: est(p), c: cliente(p.clienteId) }))
-      .filter(({ p, e, c }) => (tipo !== 'mora' || e.situacion === 'mora') && (tipo !== 'negra' || c.negra) && (!desde || p.fecha >= desde) && (!hasta || p.fecha <= hasta)).sort(porVencer);
+    const lista = [...db.prestamos].reverse().map(p => ({ p, e: est(p), c: cliente(p.clienteId) }))
+      .filter(({ p, c }) => (tipo !== 'negra' || c.negra) && (!desde || p.fecha >= desde) && (!hasta || p.fecha <= hasta)).sort(porVencer);
+    const fila = ({ p, e, c }) => {
+      const pagos = db.pagos.filter(g => g.prestamoId === p.id && !g.anulado).map(g => g.fecha).sort();
+      const detalle = e.situacion === 'cancelado' ? (pagos.length ? 'Terminó de pagar ' + dia(pagos.at(-1)) : 'Pagado')
+        : e.situacion === 'anulado' ? 'Anulado' : `${e.situacion === 'mora' ? 'Venció' : 'Vence'} ${dia(e.proxima.vto)}`;
+      const monto = e.situacion === 'cancelado' || e.situacion === 'anulado' ? p.capital : e.saldo;
+      return `<button class="fila fila-p" data-accion="detalle" data-id="${p.id}"><span class="quien">${esc(c.nombre)}${c.negra ? ' <span class="chip negra">Lista negra</span>' : ''}
+        <small class="${e.situacion === 'mora' ? 'mal' : ''}">${detalle}</small></span><span class="monto">${plata(monto)}</span></button>`;
+    };
+    // Cada grupo con su total; los terminados arrancan plegados para que no ocupen lugar.
+    const grupo = ([clave, nombre, situacion]) => {
+      const suyos = lista.filter(x => x.e.situacion === situacion);
+      if (!suyos.length || (tipo && tipo !== 'negra' && tipo !== clave)) return '';
+      const cerrado = situacion === 'cancelado' || situacion === 'anulado';
+      const total = suyos.reduce((s, x) => s + (cerrado ? x.p.capital : x.e.saldo), 0);
+      return `<details class="grupo ${clave}" ${!cerrado || tipo === clave ? 'open' : ''}><summary><span>${nombre} · <b class="cuantos">${suyos.length}</b></span>
+        <small>${cerrado ? 'prestado ' : ''}${plata(total)}</small></summary><div class="lista-panel">${suyos.map(fila).join('')}</div></details>`;
+    };
+    const grupos = [['mora', 'En mora', 'mora'], ['aldia', 'Al día', 'al-dia'], ['pagado', 'Pagados', 'cancelado'], ['anulado', 'Anulados', 'anulado']].map(grupo).join('');
     return titulo('Préstamos', '<button class="principal" data-accion="nuevo-prestamo">Nuevo préstamo</button>') +
-      `<div class="filtros">${[['', 'Todos'], ['mora', 'En mora'], ['negra', 'Lista negra']].map(([k, n]) => `<button data-accion="ver-prestamos" data-id="${k}" aria-pressed="${tipo === k}">${n}</button>`).join('')}</div>
+      `<div class="filtros">${[['', 'Todos'], ['mora', 'En mora'], ['aldia', 'Al día'], ['pagado', 'Pagados'], ['negra', 'Lista negra']].map(([k, n]) => `<button data-accion="ver-prestamos" data-id="${k}" aria-pressed="${tipo === k}">${n}</button>`).join('')}</div>
       <div class="fechas"><label>Entregado desde<input type="date" id="desde" value="${desde}"></label><label>Hasta<input type="date" id="hasta" value="${hasta}"></label>
       ${desde || hasta ? '<button data-accion="sin-fechas">Quitar fechas</button>' : ''}</div>` +
-      buscador('Buscar por cliente o situación') + `<p class="nota" id="total" data-uno="préstamo" data-varios="préstamos" data-suma="saldo" aria-live="polite"></p>` +
-      tabla(['Cliente', 'Vence', 'Fecha', 'Capital', 'Saldo', 'Situación', ''], filas.map(({ p, e, c }) => {
-        const saldo = p.anulado ? 0 : e.saldo;
-        return `<tr data-importe="${saldo}"><td>${esc(c.nombre)}${c.negra ? ' <span class="chip negra">Lista negra</span>' : ''}</td><td>${saldo > 0 ? dia(e.proxima.vto) : '-'}</td><td>${dia(p.fecha)}</td><td class="num">${plata(p.capital)}</td>
-        <td class="num">${p.anulado ? '-' : plata(e.saldo)}</td><td>${chip(e)}</td><td><button data-accion="detalle" data-id="${p.id}">Ver cuotas</button>${p.anulado ? '' : ` <button data-accion="cobrar" data-id="${p.id}">Ajustar</button>`}</td></tr>`;
-      }), db.prestamos.length ? 'No hay préstamos con ese filtro.' : 'Todavía no hay préstamos.');
+      buscador('Buscar por cliente') + (grupos || `<p class="vacio">${db.prestamos.length ? 'No hay préstamos con ese filtro.' : 'Todavía no hay préstamos.'}</p>`);
   },
   cobros() {
     return titulo('Cobros') + buscador('Buscar por cliente o recibo') + '<h2>Préstamos con saldo</h2>' +
@@ -381,24 +405,28 @@ const acciones = {
   'nuevo-prestamo'() {
     if (!db.clientes.length) { avisar('Primero cargá un cliente.'); return acciones.cliente(); }
     const en30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+    const tablas = Object.entries(db.tablas).filter(([, x]) => Object.keys(x.totales).length);
     abrir(`<form><h2>Nuevo préstamo o venta</h2>
       <label>Cliente<input type="search" id="quien" placeholder="Escribí nombre o documento" autocomplete="off"></label><div class="lista" id="opciones"></div>
-      <input type="hidden" name="clienteId"><div class="campos" style="margin-top:12px">
-      ${campo('Capital entregado o costo ($)', 'capital', '', 'type="number" min="1" step="0.01" required')}
-      <label>Forma de cálculo<select name="metodo">${Object.entries(db.tablas).map(([k, t]) => `<option value="${k}">${esc(t.nombre)}</option>`).join('')}
-      <option value="manual">Cuota acordada (especiales y ventas)</option><option value="frances">Francés (interés sobre saldo)</option><option value="fijo">Interés fijo sobre el capital</option></select></label>
-      ${campo('Interés mensual (%), solo francés o fijo', 'tasa', '', 'type="number" min="0" step="0.01"')}
-      ${campo('Importe de cada cuota ($), solo acordada', 'cuota', '', 'type="number" min="1" step="0.01"')}
-      ${campo('Producto, si es una venta', 'producto')}
+      <input type="hidden" name="clienteId"><input type="hidden" name="metodo" value="fijo">
+      <div class="formas" role="group" aria-label="Forma de cálculo">${[['fijo', 'Interés %'], ...(tablas.length ? [['tabla', 'Mi tabla']] : []), ['manual', 'Cuota fija']].map(([k, n]) => `<button type="button" data-forma="${k}" aria-pressed="${k === 'fijo'}">${n}</button>`).join('')}</div>
+      <div class="campos">
+      ${campo('Monto ($)', 'capital', '', 'type="number" min="1" step="0.01" inputmode="decimal" required')}
+      <label data-solo="fijo">Interés por mes (%)<input name="tasa" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      ${tablas.length > 1 ? `<label data-solo="tabla">Tabla<select name="tabla">${tablas.map(([k, x]) => `<option value="${k}">${esc(x.nombre)}</option>`).join('')}</select></label>` : ''}
       ${campo('Cantidad de cuotas', 'n', '1', 'type="number" min="1" max="360" step="1" required')}
       <label>Frecuencia<select name="freq">${Object.entries(Core.FREQ).map(([k, v]) => `<option value="${k}" ${k === 'm' ? 'selected' : ''}>${v.nombre}${k === 'd' ? ' (sin domingos)' : ''}</option>`).join('')}</select></label>
-      ${campo('Gastos descontados ($)', 'gastos', '0', 'type="number" min="0" step="0.01"')}
+      <label data-solo="manual">Importe de cada cuota ($)<input name="cuota" type="number" min="1" step="0.01" inputmode="decimal"></label></div>
+      <div id="previa" aria-live="polite"></div>
+      <div class="campos">
       ${campo('Fecha de entrega', 'fecha', hoy(), 'type="date" required')}
       ${campo('Primer vencimiento', 'primerVto', en30, 'type="date" required')}
+      ${campo('Producto, si es una venta', 'producto')}
+      ${campo('Gastos descontados ($)', 'gastos', '0', 'type="number" min="0" step="0.01"')}
       ${campo('Recargo por día de atraso ($)', 'recargoDia', '0', 'type="number" min="0" step="1"')}
       ${campo('Ya cobrado antes ($), si está en curso', 'cobradoAntes', '0', 'type="number" min="0" step="0.01"')}</div>
       <label style="margin-bottom:12px"><input type="checkbox" name="historico" style="width:auto"> Ya estaba entregado antes de usar la app (no descontar de la caja)</label>
-      <div id="previa" aria-live="polite"></div>${pie('Entregar préstamo')}</form>`);
+      ${pie('Entregar préstamo')}</form>`);
     const f = $('form', dlg), quien = $('#quien', dlg), opciones = $('#opciones', dlg);
     const lista = () => {
       const q = normal(quien.value);
@@ -415,31 +443,49 @@ const acciones = {
     lista();
     const armar = d => {
       const capital = centavos(d.capital), tasa = Number(d.tasa), n = Number(d.n), gastos = centavos(d.gastos || 0);
+      const metodo = d.metodo === 'tabla' ? d.tabla || tablas[0][0] : d.metodo;
       if (!(capital > 0) || !Number.isInteger(n) || n < 1 || n > 360 || !(gastos >= 0 && gastos < capital) || !d.fecha || !d.primerVto) return null;
-      const tablaElegida = db.tablas[d.metodo];
+      const tablaElegida = db.tablas[metodo];
       let totalFijo;
       if (tablaElegida) {
         if (!tablaElegida.totales[n]) return null;
         totalFijo = Math.round(tablaElegida.totales[n] * capital / BASE);
-      } else if (d.metodo === 'manual') {
+      } else if (metodo === 'manual') {
         totalFijo = centavos(d.cuota) * n;
         if (!(totalFijo > 0)) return null;
       } else if (d.tasa === '' || !(tasa >= 0)) return null;
-      const cuotas = Core.plan({ capital, tasaMensual: tasa, n, freq: d.freq, metodo: d.metodo, primerVto: d.primerVto, totalFijo });
-      return { capital, tasa, n, gastos, cuotas, total: cuotas.reduce((s, c) => s + c.importe, 0), costo: Core.costoAnual(capital - gastos, cuotas, d.freq) };
+      const cuotas = Core.plan({ capital, tasaMensual: tasa, n, freq: d.freq, metodo: metodo, primerVto: d.primerVto, totalFijo });
+      return { capital, tasa: metodo === 'fijo' ? tasa : 0, n, gastos, cuotas, total: cuotas.reduce((s, c) => s + c.importe, 0), costo: Core.costoAnual(capital - gastos, cuotas, d.freq) };
     };
     const previa = () => {
-      const x = armar(Object.fromEntries(new FormData(f)));
-      $('#previa', dlg).innerHTML = x ? `<div class="tarjetas">${tarjeta('Cuota', plata(x.cuotas[0].importe))}${tarjeta('Total a devolver', plata(x.total))}${tarjeta('Costo efectivo anual', x.costo.toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' %')}</div>
-        <p class="nota">Capital: ${plata(x.capital - x.gastos)}. Última cuota: ${dia(x.cuotas.at(-1).vto)}. El costo anual no incluye impuestos.</p>` : '';
+      const d = Object.fromEntries(new FormData(f)), x = armar(d);
+      const caja = $('#previa', dlg);
+      if (!x) {
+        const falta = d.metodo === 'tabla' && Number(d.capital) > 0 ? 'Tu tabla no tiene esa cantidad de cuotas.' : `Completá monto${d.metodo === 'fijo' ? ', interés' : d.metodo === 'manual' ? ', importe de la cuota' : ''} y cuotas para ver el cálculo.`;
+        caja.innerHTML = `<p class="nota">${falta}</p>`;
+        return;
+      }
+      const dato = (a, b) => `<p><span>${a}</span><b>${b}</b></p>`;
+      caja.innerHTML = `<div class="calculo"><small>Cada cuota</small><strong>${plata(x.cuotas[0].importe)}</strong>
+        ${dato('Total a devolver', plata(x.total))}${dato('Tu ganancia', plata(x.total - (x.capital - x.gastos)))}${dato('Última cuota', dia(x.cuotas.at(-1).vto))}
+        ${dato('Costo efectivo anual, sin impuestos', x.costo.toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' %')}</div>`;
     };
+    // Los botones de forma de cálculo muestran solo los datos que cada una usa.
+    const elegir = k => {
+      f.metodo.value = k;
+      dlg.querySelectorAll('[data-forma]').forEach(x => x.setAttribute('aria-pressed', x.dataset.forma === k));
+      dlg.querySelectorAll('[data-solo]').forEach(x => x.hidden = x.dataset.solo !== k);
+      previa();
+    };
+    dlg.querySelectorAll('[data-forma]').forEach(x => x.onclick = () => elegir(x.dataset.forma));
+    elegir('fijo');
     f.addEventListener('input', previa);
     f.addEventListener('change', previa);
     alEnviar(d => {
       if (!d.clienteId) return 'Elegí un cliente de la lista.';
       if (cliente(d.clienteId).negra) return enLista(cliente(d.clienteId)) + ' Quitalo de la lista para prestarle.';
       const x = armar(d);
-      if (!x) return db.tablas[d.metodo] ? 'Revisá el capital y las fechas, y que la tabla tenga esa cantidad de cuotas.' : 'Revisá capital, interés o cuota, cantidad, gastos y fechas.';
+      if (!x) return d.metodo === 'tabla' ? 'Revisá el capital y las fechas, y que la tabla tenga esa cantidad de cuotas.' : 'Revisá capital, interés o cuota, cantidad, gastos y fechas.';
       const cobradoAntes = centavos(d.cobradoAntes || 0), historico = d.historico === 'on';
       if (cobradoAntes < 0 || cobradoAntes > x.total) return 'Lo ya cobrado no puede superar el total.';
       if (cobradoAntes && !historico) return 'Si ya cobraste algo, marcá que estaba entregado antes.';
@@ -447,7 +493,7 @@ const acciones = {
       const falta = x.capital - x.gastos - saldoCaja();
       if (!historico && falta > 0 && !confirm(`La caja no alcanza: faltan ${plata(falta)}. ¿Entregar igual?`)) return;
       db.prestamos.push({ id: id(), numero: siguiente(db.prestamos), clienteId: d.clienteId, fecha: d.fecha, capital: x.capital, gastos: x.gastos,
-        tasa: x.tasa, freq: d.freq, metodo: d.metodo, costoAnual: x.costo, cuotas: x.cuotas,
+        tasa: x.tasa, freq: d.freq, metodo: d.metodo === 'tabla' ? d.tabla || tablas[0][0] : d.metodo, costoAnual: x.costo, cuotas: x.cuotas,
         producto: d.producto.trim(), recargoDia: centavos(d.recargoDia || 0), cobradoAntes, historico });
       terminar('Préstamo registrado.');
     });
