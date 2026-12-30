@@ -100,12 +100,18 @@ const vistas = {
     return titulo('Más') + `<div class="lista-panel">${item('cobros', 'Cobros y recibos', 'Registrar, ver y anular')}${item('tabla', 'Tabla de cuotas', 'Tus montos por cantidad de cuotas')}${item('solicitudes', 'Solicitudes', 'Datos que llegaron del formulario')}${item('datos', 'Google Sheets y respaldo', 'Conexión, descarga y restauración')}</div>`;
   },
   clientes() {
-    return titulo('Clientes', '<a class="boton" href="#solicitudes">Solicitudes</a><button data-accion="link">Enviar link</button><button class="principal" data-accion="cliente">Nuevo cliente</button>') + buscador('Buscar por nombre, documento o teléfono') +
-      tabla(['Nombre', 'Documento', 'Teléfono', 'Garante', 'Saldo', ''], [...db.clientes].sort((a, b) => a.nombre.localeCompare(b.nombre)).map(c => {
-        const saldo = activos().filter(x => x.p.clienteId === c.id).reduce((s, x) => s + x.e.saldo, 0);
-        return `<tr><td>${esc(c.nombre)}</td><td>${esc(c.documento)}</td><td>${esc(c.telefono)}</td><td>${esc(c.garante?.nombre || 'Sin garante')}</td>
-        <td class="num">${plata(saldo)}</td><td><button data-accion="cliente" data-id="${c.id}">Ver o editar</button></td></tr>`;
-      }), 'Todavía no hay clientes.');
+    const debe = activos();
+    const filtro = [['', 'Todos'], ['mora', 'En mora'], ['negra', 'Lista negra']];
+    const filas = [...db.clientes].sort((a, b) => a.nombre.localeCompare(b.nombre)).map(c => {
+      const suyos = debe.filter(x => x.p.clienteId === c.id), saldo = suyos.reduce((s, x) => s + x.e.saldo, 0);
+      const estado = c.negra ? 'negra' : suyos.some(x => x.e.situacion === 'mora') ? 'mora' : '';
+      return { estado, html: `<tr><td>${esc(c.nombre)}</td><td><span class="chip ${estado}">${{ negra: 'Lista negra', mora: 'Mora', '': 'Sin mora' }[estado]}</span></td><td>${esc(c.documento)}</td><td>${esc(c.telefono)}</td><td>${esc(c.garante?.nombre || 'Sin garante')}</td>
+        <td class="num">${plata(saldo)}</td><td><button data-accion="cliente" data-id="${c.id}">Ver o editar</button></td></tr>` };
+    }).filter(x => !soloClientes || x.estado === soloClientes);
+    return titulo('Clientes', '<a class="boton" href="#solicitudes">Solicitudes</a><button data-accion="link">Enviar link</button><button class="principal" data-accion="cliente">Nuevo cliente</button>') +
+      `<div class="filtros">${filtro.map(([k, n]) => `<button data-accion="filtro" data-id="${k}" aria-pressed="${soloClientes === k}">${n}</button>`).join('')}</div>` +
+      buscador('Buscar por nombre, documento o teléfono') +
+      tabla(['Nombre', 'Estado', 'Documento', 'Teléfono', 'Garante', 'Saldo', ''], filas.map(x => x.html), soloClientes ? 'No hay clientes en este filtro.' : 'Todavía no hay clientes.');
   },
   prestamos() {
     return titulo('Préstamos', '<button class="principal" data-accion="nuevo-prestamo">Nuevo préstamo</button>') + buscador('Buscar por cliente, número o situación') +
@@ -201,6 +207,8 @@ function alEnviar(fn) {
 function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
 
 let pendientes = [];
+let soloClientes = '';
+const enLista = c => `${c.nombre} está en tu lista negra${c.negra.motivo ? ': ' + c.negra.motivo : ''}.`;
 function textoPerfil(r) {
   if (r.tipo === 'nuevo') return 'Cliente nuevo, sin historial.';
   const ultimo = `Último préstamo: ${plata(r.ultimo)}.`;
@@ -209,11 +217,16 @@ function textoPerfil(r) {
 }
 const limpio = v => String(v || '').replace(/[^a-z0-9]/gi, '');
 // El cliente al que corresponde una solicitud: el del link o el que tiene ese documento.
-const fichaDe = s => db.clientes.find(c => c.id === s.clienteId) || db.clientes.find(c => c.id !== 's' + s.id && limpio(s.documento) && limpio(c.documento) === limpio(s.documento));
+const fichaDe = s => {
+  const otros = db.clientes.filter(c => c.id !== 's' + s.id), tel = Core.waNumero(s.telefono);
+  const coincide = [c => c.id === s.clienteId, c => limpio(s.documento) && limpio(c.documento) === limpio(s.documento), c => tel && Core.waNumero(c.telefono) === tel];
+  // Primero la lista negra: no alcanza con cambiar un dato para volver a pedir.
+  return otros.find(c => c.negra && coincide.some(f => f(c))) || coincide.map(f => otros.find(f)).find(Boolean);
+};
 function pedido(s) {
   const c = fichaDe(s), r = c && Core.perfil(db, c.id, hoy());
   return (Number(s.monto) ? `<small class="nota">Pide</small><p style="font:28px var(--serif);margin:0">${plata(Number(s.monto) * 100)}</p><p class="nota">Tope del link: ${plata(Number(s.tope) * 100)}</p>` : '') +
-    (c ? `<p class="${r.tipo === 'moras' ? 'error' : 'nota'}">Ya es cliente: ${esc(c.nombre)}. ${esc(textoPerfil(r))}</p>` : '<p class="nota">Cliente nuevo.</p>');
+    (c?.negra ? `<p class="error">${esc(enLista(c))}</p>` : c ? `<p class="${r.tipo === 'moras' ? 'error' : 'nota'}">Ya es cliente: ${esc(c.nombre)}. ${esc(textoPerfil(r))}</p>` : '<p class="nota">Cliente nuevo.</p>');
 }
 async function cargarSolicitudes() {
   try {
@@ -222,7 +235,7 @@ async function cargarSolicitudes() {
     if (!caja) return;
     caja.innerHTML = pendientes.map(s => `<div class="bloque-caja"><h2>${esc(s.nombre)}</h2>${pedido(s)}<p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado el ${dia(s.fecha.slice(0, 10))}</p>
       <div class="minis">${[['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'Servicio']].map(([k, t]) => `<button data-accion="foto" data-id="${esc(s.id)}:${k}">${t}</button>`).join('')}</div>
-      <div class="acciones"><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button><button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button></div></div>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
+      <div class="acciones"><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button>${fichaDe(s)?.negra ? '' : `<button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button>`}</div></div>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
   } catch (e) { const caja = $('#solicitudes'); if (caja) caja.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
 }
 
@@ -238,6 +251,9 @@ const acciones = {
       <label>Notas<textarea name="notas" rows="2">${esc(c.notas)}</textarea></label>
       ${cid ? `<label style="margin-top:12px">Si está repetido, pasar sus préstamos a este cliente y borrar esta ficha<input name="unir" list="otros" placeholder="Escribí para buscar" autocomplete="off"></label>
       <datalist id="otros">${db.clientes.filter(x => x.id !== cid).map(x => `<option value="${esc(etiqueta(x))}">`).join('')}</datalist>` : ''}
+      ${cid ? `<div class="ficha-acciones">${c.negra ? `<p class="error">${esc(enLista(c))} Desde el ${dia(c.negra.fecha)}.</p>` : ''}
+      <button type="button" data-accion="negra" data-id="${cid}">${c.negra ? 'Quitar de lista negra' : 'Poner en lista negra'}</button>
+      <button type="button" class="peligro" data-accion="eliminar-cliente" data-id="${cid}">Eliminar</button></div>` : ''}
       ${pie('Guardar cliente')}</form>`);
     alEnviar(d => {
       if (d.unir) {
@@ -246,6 +262,7 @@ const acciones = {
         if (!confirm(`¿Pasar los préstamos de ${c.nombre} a ${destino.nombre} y borrar la ficha de ${c.nombre}?`)) return;
         db.prestamos.forEach(p => { if (p.clienteId === cid) p.clienteId = destino.id; });
         db.clientes = db.clientes.filter(x => x.id !== cid);
+        if (c.negra && !destino.negra) destino.negra = c.negra;
         db.unidos = { ...db.unidos, [cid]: destino.id };
         return terminar('Clientes unidos.');
       }
@@ -259,6 +276,31 @@ const acciones = {
       terminar('Cliente guardado.');
     });
   },
+
+  negra(cid) {
+    const c = cliente(cid);
+    if (c.negra) {
+      if (!confirm(`¿Quitar a ${c.nombre} de la lista negra?`)) return;
+      c.negra = null;
+      return terminar('Quitado de la lista negra.');
+    }
+    abrir(`<form><h2>Lista negra: ${esc(c.nombre)}</h2><p class="nota">Solo lo ves vos. No vas a poder enviarle link ni cargarle un préstamo mientras esté en la lista.</p>
+      <label>Motivo<input name="motivo" required maxlength="120" autocomplete="off"></label>${pie('Poner en lista negra')}</form>`);
+    alEnviar(d => {
+      if (!d.motivo.trim()) return 'Escribí el motivo.';
+      c.negra = { motivo: d.motivo.trim(), fecha: hoy() };
+      terminar('En la lista negra.');
+    });
+  },
+  'eliminar-cliente'(cid) {
+    const c = cliente(cid);
+    if (db.prestamos.some(p => p.clienteId === cid)) return avisar('Tiene préstamos cargados: no se puede eliminar. Podés ponerlo en la lista negra.');
+    if (!confirm(`¿Eliminar a ${c.nombre}? No se puede deshacer.`)) return;
+    db.clientes = db.clientes.filter(x => x.id !== cid);
+    db.borrados = { ...db.borrados, [cid]: true };
+    terminar('Cliente eliminado.');
+  },
+  filtro(k) { soloClientes = k; pintar(); },
 
   'nuevo-prestamo'() {
     if (!db.clientes.length) { avisar('Primero cargá un cliente.'); return acciones.cliente(); }
@@ -319,6 +361,7 @@ const acciones = {
     f.addEventListener('change', previa);
     alEnviar(d => {
       if (!d.clienteId) return 'Elegí un cliente de la lista.';
+      if (cliente(d.clienteId).negra) return enLista(cliente(d.clienteId)) + ' Quitalo de la lista para prestarle.';
       const x = armar(d);
       if (!x) return db.tablas[d.metodo] ? 'Revisá el capital y las fechas, y que la tabla tenga esa cantidad de cuotas.' : 'Revisá capital, interés o cuota, cantidad, gastos y fechas.';
       const cobradoAntes = centavos(d.cobradoAntes || 0), historico = d.historico === 'on';
@@ -409,12 +452,14 @@ const acciones = {
       regla = { tipo: r.tipo, fijo: r.tipo === 'moras', clienteId: c?.id || '', telefono: c?.telefono || '' };
       f.tope.value = conFormato(Math.round(r.tope / 100));
       $('#t-tope').textContent = regla.fijo ? 'Monto (él no lo puede cambiar)' : 'Puede pedir hasta';
-      $('#dato').textContent = textoPerfil(r);
+      $('#dato').textContent = c?.negra ? enLista(c) : textoPerfil(r);
+      $('#dato').className = c?.negra ? 'error' : 'nota';
     };
     f.cliente.oninput = actualizar;
     actualizar();
     f.onsubmit = async ev => {
       ev.preventDefault();
+      if (buscado()?.negra) { $('#error').textContent = 'No se puede enviar el link a alguien de la lista negra.'; return; }
       if (f.cliente.value.trim() && !buscado()) { $('#error').textContent = 'Elegí un cliente de la lista o dejalo vacío.'; return; }
       const tope = soloNumero(f.tope.value), { telefono, ...resto } = regla;
       if (!(tope > 0)) { $('#error').textContent = 'Poné un monto.'; return; }

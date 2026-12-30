@@ -28,7 +28,9 @@ label{display:block;font-size:13px;color:var(--suave)}
 .campos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px}
 .buscar{max-width:360px;margin-bottom:12px}
 .chip{font-size:12px;padding:2px 9px;border-radius:99px;background:var(--bienf)}
-.chip.mora{background:var(--malf);color:var(--mal)}.chip.hoy{background:var(--ojof);color:var(--ojo)}.chip.anulado{background:var(--borde)}
+.chip.mora{background:var(--malf);color:var(--mal)}.chip.hoy{background:var(--ojof);color:var(--ojo)}.chip.anulado{background:var(--borde)}.chip.negra{background:#2b1414;color:#fff}
+.filtros{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.filtros button{font-size:13px;padding:6px 12px}.filtros button[aria-pressed=true]{background:var(--acento);color:#fff}
+.ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}
 .acciones{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}

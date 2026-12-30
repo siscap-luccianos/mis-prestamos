@@ -137,7 +137,8 @@
     const tablaNueva = (local.tablasFecha || 0) >= (remoto.tablasFecha || 0) ? local : remoto;
     return {
       ...remoto, ...local, unidos,
-      clientes: juntar('clientes').filter(c => !unidos[c.id]),
+      borrados: { ...remoto.borrados, ...local.borrados },
+      clientes: juntar('clientes').filter(c => !unidos[c.id] && !remoto.borrados?.[c.id] && !local.borrados?.[c.id]),
       prestamos: renumerar(juntar('prestamos').map(p => ({ ...p, clienteId: destino(p.clienteId) }))),
       pagos: renumerar(juntar('pagos')),
       movimientos: juntar('movimientos'),
