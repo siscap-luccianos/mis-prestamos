@@ -145,6 +145,38 @@
     };
   }
 
-  const api = { FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
+  const TOPE_NUEVO = 10000000; // $100.000 en centavos
+
+  // Cuánto puede pedir un cliente según cómo pagó. `tarde` son cuotas saldadas después del vencimiento.
+  function perfil(db, clienteId, hoy) {
+    const prestamos = db.prestamos.filter(p => p.clienteId === clienteId && !p.anulado)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.numero - b.numero);
+    if (!prestamos.length) return { tipo: 'nuevo', tope: TOPE_NUEVO, ultimo: 0, vencidas: 0, atraso: 0, tarde: 0 };
+    let vencidas = 0, atraso = 0, tarde = 0, pagadas = 0;
+    prestamos.forEach(p => {
+      const e = estado(p, db.pagos, hoy);
+      vencidas += e.cuotas.filter(c => c.atraso > 0).length;
+      atraso = Math.max(atraso, e.atraso);
+      pagadas += e.cuotas.filter(c => c.saldo === 0).length;
+      const pagos = db.pagos.filter(g => g.prestamoId === p.id && !g.anulado).sort((a, b) => a.fecha.localeCompare(b.fecha));
+      if (pagos.some(g => g.recargo > 0)) tarde++;
+      if (p.historico) return; // lo importado no tiene las fechas reales de pago
+      let meta = 0;
+      p.cuotas.forEach(c => {
+        meta += c.importe;
+        let junta = p.cobradoAntes || 0;
+        if (junta >= meta) return;
+        const g = pagos.find(x => (junta += x.importe) >= meta);
+        if (g && g.fecha > c.vto) tarde++;
+      });
+    });
+    const ultimo = prestamos[prestamos.length - 1].capital;
+    const base = { ultimo, vencidas, atraso, tarde };
+    if (vencidas || tarde) return { ...base, tipo: 'moras', tope: ultimo };
+    if (!pagadas) return { ...base, tipo: 'sin-pagos', tope: ultimo };
+    return { ...base, tipo: 'cumple', tope: Math.round(ultimo * 1.5 / 100) * 100 };
+  }
+
+  const api = { perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

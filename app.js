@@ -201,12 +201,26 @@ function alEnviar(fn) {
 function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
 
 let pendientes = [];
+function textoPerfil(r) {
+  if (r.tipo === 'nuevo') return 'Cliente nuevo, sin historial.';
+  const ultimo = `Último préstamo: ${plata(r.ultimo)}.`;
+  if (r.tipo === 'moras') return `Con incumplimientos: ${r.vencidas ? `${r.vencidas} cuota(s) vencida(s), ${r.atraso} días de atraso` : `pagó fuera de término ${r.tarde} vez/veces`}. ${ultimo}`;
+  return r.tipo === 'cumple' ? `Cumple: sin atrasos. ${ultimo}` : `Todavía sin cuotas pagas. ${ultimo}`;
+}
+const limpio = v => String(v || '').replace(/[^a-z0-9]/gi, '');
+// El cliente al que corresponde una solicitud: el del link o el que tiene ese documento.
+const fichaDe = s => db.clientes.find(c => c.id === s.clienteId) || db.clientes.find(c => c.id !== 's' + s.id && limpio(s.documento) && limpio(c.documento) === limpio(s.documento));
+function pedido(s) {
+  const c = fichaDe(s), r = c && Core.perfil(db, c.id, hoy());
+  return (Number(s.monto) ? `<small class="nota">Pide</small><p style="font:28px var(--serif);margin:0">${plata(Number(s.monto) * 100)}</p><p class="nota">Tope del link: ${plata(Number(s.tope) * 100)}</p>` : '') +
+    (c ? `<p class="${r.tipo === 'moras' ? 'error' : 'nota'}">Ya es cliente: ${esc(c.nombre)}. ${esc(textoPerfil(r))}</p>` : '<p class="nota">Cliente nuevo.</p>');
+}
 async function cargarSolicitudes() {
   try {
     pendientes = (await Hoja.api('solicitudes')).lista;
     const caja = $('#solicitudes');
     if (!caja) return;
-    caja.innerHTML = pendientes.map(s => `<div class="bloque-caja"><h2>${esc(s.nombre)}</h2><p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado el ${dia(s.fecha.slice(0, 10))}</p>
+    caja.innerHTML = pendientes.map(s => `<div class="bloque-caja"><h2>${esc(s.nombre)}</h2>${pedido(s)}<p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado el ${dia(s.fecha.slice(0, 10))}</p>
       <div class="minis">${[['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'Servicio']].map(([k, t]) => `<button data-accion="foto" data-id="${esc(s.id)}:${k}">${t}</button>`).join('')}</div>
       <div class="acciones"><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button><button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button></div></div>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
   } catch (e) { const caja = $('#solicitudes'); if (caja) caja.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
@@ -378,18 +392,40 @@ const acciones = {
     if (guardar()) pintar();
   },
 
-  async link() {
+  link() {
     if (!Hoja.config) { avisar('Primero conectá Google Sheets.'); location.hash = 'datos'; return; }
-    abrir('<h2>Link para completar datos</h2><p>Creando el link…</p>');
-    try {
-      const { token } = await Hoja.api('crearLink');
-      const url = new URL('formulario.html', location.href);
-      url.hash = new URLSearchParams({ u: Hoja.config.url, t: token }).toString();
-      const soloAca = ['localhost', '127.0.0.1', ''].includes(url.hostname);
-      abrir(`<h2>Link para completar datos</h2><p class="nota">Sirve una sola vez y vence en 7 días.${soloAca ? ' <b>Todavía solo abre en esta computadora:</b> va a funcionar para otros cuando la app esté en GitHub.' : ''}</p>
-        <input readonly id="enlace" aria-label="Link" value="${esc(url.href)}"><div class="acciones" style="margin-top:12px"><button data-accion="copiar">Copiar</button>
-        <a class="boton principal" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa('', 'Hola, completá tus datos acá: ' + url.href))}">Enviar por WhatsApp</a><button data-accion="cerrar">Cerrar</button></div>`);
-    } catch (e) { abrir(`<h2>Link para completar datos</h2><p class="error">No se pudo crear. ${esc(e.message)}</p><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`); }
+    abrir(`<h2>Enviar link</h2><form id="f-link"><div class="campos">
+      <label>Cliente (vacío si es nuevo)<input name="cliente" list="clientes-link" autocomplete="off" placeholder="Buscar por nombre"></label>
+      <datalist id="clientes-link">${db.clientes.map(c => `<option value="${esc(etiqueta(c))}">`).join('')}</datalist>
+      <label><span id="t-tope"></span><input name="tope" type="number" min="1" step="1" required></label></div>
+      <p class="nota" id="dato" aria-live="polite"></p>${pie('Crear link')}</form>`);
+    const f = $('#f-link'), buscado = () => db.clientes.find(c => etiqueta(c) === f.cliente.value.trim());
+    let regla;
+    const actualizar = () => {
+      const c = buscado(), r = c ? Core.perfil(db, c.id, hoy()) : { tipo: 'nuevo', tope: Core.TOPE_NUEVO };
+      regla = { tipo: r.tipo, fijo: r.tipo === 'moras', clienteId: c?.id || '', telefono: c?.telefono || '' };
+      f.tope.value = r.tope / 100;
+      $('#t-tope').textContent = regla.fijo ? 'Monto (él no lo puede cambiar)' : 'Puede pedir hasta';
+      $('#dato').textContent = textoPerfil(r);
+    };
+    f.cliente.oninput = actualizar;
+    actualizar();
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      if (f.cliente.value.trim() && !buscado()) { $('#error').textContent = 'Elegí un cliente de la lista o dejalo vacío.'; return; }
+      const tope = Math.round(Number(f.tope.value)), { telefono, ...resto } = regla;
+      if (!(tope > 0)) { $('#error').textContent = 'Poné un monto.'; return; }
+      $('button.principal', f).disabled = true;
+      try {
+        const { token } = await Hoja.api('crearLink', { regla: { ...resto, tope } });
+        const url = new URL('formulario.html', location.href);
+        url.hash = new URLSearchParams({ u: Hoja.config.url, t: token }).toString();
+        const soloAca = ['localhost', '127.0.0.1', ''].includes(url.hostname);
+        abrir(`<h2>Link para completar datos</h2><p class="nota">${resto.fijo ? 'Monto fijo' : 'Puede pedir hasta'}: <b>${plata(tope * 100)}</b>. Sirve una sola vez y vence en 7 días.${soloAca ? ' <b>Todavía solo abre en esta computadora.</b>' : ''}</p>
+          <input readonly id="enlace" aria-label="Link" value="${esc(url.href)}"><div class="acciones" style="margin-top:12px"><button data-accion="copiar">Copiar</button>
+          <a class="boton principal" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa(telefono, 'Hola, completá tus datos acá: ' + url.href))}">Enviar por WhatsApp</a><button data-accion="cerrar">Cerrar</button></div>`);
+      } catch (e) { $('#error').textContent = 'No se pudo crear. ' + e.message; $('button.principal', f).disabled = false; }
+    };
   },
   copiar() { navigator.clipboard.writeText($('#enlace').value).then(() => avisar('Link copiado.'), () => $('#enlace').select()); },
 
@@ -398,18 +434,24 @@ const acciones = {
     abrir('<p>Cargando foto…</p>');
     try {
       const r = await Hoja.api('foto', { id: sid, cual });
+      if (r.foto.startsWith('JVBE')) {
+        const enlace = URL.createObjectURL(new Blob([Uint8Array.from(atob(r.foto), c => c.charCodeAt(0))], { type: 'application/pdf' }));
+        return abrir(`<p>Este adjunto es un PDF.</p><div class="acciones"><button data-accion="cerrar">Cerrar</button><a class="boton principal" target="_blank" rel="noopener" href="${enlace}">Abrir PDF</a></div>`);
+      }
       abrir(`<img class="foto-grande" alt="Foto: ${esc(cual)}" src="data:image/jpeg;base64,${esc(r.foto)}"><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`);
     } catch (e) { abrir(`<p class="error">${esc(e.message)}</p><div class="acciones"><button data-accion="cerrar">Cerrar</button></div>`); }
   },
   async aprobar(sid) {
     const s = pendientes.find(x => x.id === sid);
-    const limpio = v => String(v || '').replace(/[^a-z0-9]/gi, '');
-    const existe = db.clientes.find(c => c.id !== 's' + sid && limpio(c.documento) === limpio(s.documento));
-    if (existe && !confirm(`Ya existe ${existe.nombre} con ese documento. ¿Actualizar su ficha con estos datos?`)) return;
+    const existe = fichaDe(s);
+    if (existe && !confirm(`Ya es cliente: ${existe.nombre}. ¿Actualizar su ficha con estos datos?`)) return;
     const datos = { nombre: s.nombre, documento: s.documento, telefono: s.telefono, direccion: s.direccion,
       garante: { nombre: s.garante, documento: '', telefono: s.garanteTelefono } };
-    if (existe) Object.assign(existe, datos);
-    else if (!cliente('s' + sid)) db.clientes.push({ id: 's' + sid, notas: 'Cargado por formulario', ...datos });
+    const nota = Number(s.monto) ? `Pidió ${plata(Number(s.monto) * 100)} el ${dia(s.fecha.slice(0, 10))}` : 'Cargado por formulario';
+    if (existe) {
+      const garante = datos.garante.nombre ? { ...datos.garante, documento: existe.garante?.documento || '' } : existe.garante;
+      Object.assign(existe, datos, { garante, notas: [existe.notas, nota].filter(Boolean).join(' · ') });
+    } else if (!cliente('s' + sid)) db.clientes.push({ id: 's' + sid, notas: nota, ...datos });
     if (!guardar()) return;
     try { await Hoja.api('resolver', { id: sid, estado: 'aprobada' }); avisar('Aprobado: ya es cliente.'); }
     catch (e) { avisar('El cliente se guardó; falta marcar la solicitud. ' + e.message); }
