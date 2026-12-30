@@ -23,9 +23,16 @@
         const ultimo = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate();
         x.setUTCDate(Math.min(base.getUTCDate(), ultimo));
         out.push(iso(x));
+      } else if (freq === 'q') {
+        // Quincenal: dos días fijos por mes (15 y 30, 1 y 16…). Si el mes no llega, el último día.
+        const dia = base.getUTCDate(), a = dia > 15 ? dia - 15 : dia, j = (dia > 15 ? 1 : 0) + i;
+        const x = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + Math.floor(j / 2), 1));
+        const ultimo = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate();
+        x.setUTCDate(Math.min(j % 2 ? a + 15 : a, ultimo));
+        out.push(iso(x));
       } else {
         out.push(iso(d));
-        d.setUTCDate(d.getUTCDate() + (freq === 's' ? 7 : freq === 'q' ? 15 : freq === 'd' ? 1 : frecuencia(freq).dias));
+        d.setUTCDate(d.getUTCDate() + (freq === 's' ? 7 : freq === 'd' ? 1 : frecuencia(freq).dias));
         if (freq === 'd' && d.getUTCDay() === 0) d.setUTCDate(d.getUTCDate() + 1);
       }
     }

@@ -452,7 +452,7 @@ const acciones = {
       <div class="campos">
       ${campo('Monto ($)', 'capital', '', 'type="number" min="1" step="0.01" inputmode="decimal" required')}</div>
       <p class="rotulo">Cada cuánto paga</p><input type="hidden" name="freq" value="m">
-      <div class="formas" role="group" aria-label="Cada cuánto paga">${[['m', 'Mensual'], ['q', '15 días'], ['s', 'Semanal'], ['d', 'Diaria'], ['libre', 'Libre']].map(([k, n]) => `<button type="button" data-periodo="${k}" aria-pressed="${k === 'm'}">${n}</button>`).join('')}</div>
+      <div class="formas" role="group" aria-label="Cada cuánto paga">${[['m', 'Mensual'], ['q', 'Quincenal'], ['s', 'Semanal'], ['d', 'Diaria'], ['libre', 'Libre']].map(([k, n]) => `<button type="button" data-periodo="${k}" aria-pressed="${k === 'm'}">${n}</button>`).join('')}</div>
       <div class="campos">
       <label id="cada" hidden>Paga cada (días)<input name="dias" type="number" min="1" max="365" step="1" value="10" inputmode="numeric"></label>
       <div data-solo="fijo" class="interes"><label for="tasa">Interés (%)</label>
@@ -471,7 +471,7 @@ const acciones = {
       ${campo('Recargo por día de atraso ($)', 'recargoDia', '0', 'type="number" min="0" step="1"')}
       ${campo('Ya cobrado antes ($), si está en curso', 'cobradoAntes', '0', 'type="number" min="0" step="0.01"')}</div>
       <label style="margin-bottom:12px"><input type="checkbox" name="historico" style="width:auto"> Ya estaba entregado antes de usar la app (no descontar de la caja)</label>
-      ${pie('Entregar préstamo')}</form>`);
+      ${pie('Revisar préstamo')}</form>`);
     const f = $('form', dlg), quien = $('#quien', dlg), opciones = $('#opciones', dlg);
     const lista = () => {
       const q = normal(quien.value);
@@ -492,8 +492,8 @@ const acciones = {
     const primero = () => {
       const d = Object.fromEntries(new FormData(f)), freq = periodo(d);
       if (vtoAMano || !freq || !d.fecha) return;
-      f.primerVto.value = freq === 'm' ? Core.vencimientos(d.fecha, 2, 'm')[1]
-        : new Date(Date.parse(d.fecha) + (freq === 'd' ? 1 : freq === 's' ? 7 : freq === 'q' ? 15 : Number(freq.slice(1))) * 864e5).toISOString().slice(0, 10);
+      f.primerVto.value = freq === 'm' || freq === 'q' ? Core.vencimientos(d.fecha, 2, freq)[1]
+        : new Date(Date.parse(d.fecha) + (freq === 'd' ? 1 : freq === 's' ? 7 : Number(freq.slice(1))) * 864e5).toISOString().slice(0, 10);
     };
     f.primerVto.addEventListener('input', () => vtoAMano = true);
     f.dias.addEventListener('input', () => { primero(); previa(); });
@@ -561,13 +561,35 @@ const acciones = {
       if (cobradoAntes < 0 || cobradoAntes > x.total) return 'Lo ya cobrado no puede superar el total.';
       if (cobradoAntes && !historico) return 'Si ya cobraste algo, marcá que estaba entregado antes.';
       if (!historico && d.primerVto < d.fecha) return 'El primer vencimiento no puede ser anterior a la entrega.';
+      revisar(d, x, cobradoAntes, historico);
+    });
+    // Nada se guarda hasta aprobar: se ven las fechas y los importes, y cada fecha se puede cambiar.
+    const revisar = (d, x, cobradoAntes, historico) => {
+      const caja = document.createElement('div');
+      caja.className = 'revision';
+      caja.innerHTML = `<h2>Revisá el préstamo</h2><p class="nota">${esc(cliente(d.clienteId).nombre)} · ${esc(Core.frecuencia(x.freq).nombre)} · ${x.n} ${x.n === 1 ? 'cuota' : 'cuotas'}</p>
+        <p class="linea"><span>Entrega</span><span>${dia(d.fecha)}</span></p>
+        ${x.cuotas.map((c, i) => `<p class="linea"><label>Cuota ${i + 1}<input type="date" value="${c.vto}"></label><b>${plata(c.importe)}</b></p>`).join('')}
+        <p class="linea"><b>Total a devolver</b><b>${plata(x.total)}</b></p><p class="nota">Tocá una fecha para cambiarla.</p>
+        <p class="error" aria-live="polite"></p><div class="acciones"><button type="button" data-volver>Volver a corregir</button><button type="button" class="principal" data-aprobar>Aprobar préstamo</button></div>`;
+      f.hidden = true; dlg.append(caja); dlg.scrollTop = 0;
+      $('[data-volver]', caja).onclick = () => { caja.remove(); f.hidden = false; };
+      $('[data-aprobar]', caja).onclick = () => {
+        const fechas = [...caja.querySelectorAll('input')].map(i => i.value);
+        if (fechas.some((v, i) => !v || (i && v <= fechas[i - 1]) || (!historico && v < d.fecha)))
+          return $('.error', caja).textContent = 'Las fechas tienen que ir en orden y no pueden ser anteriores a la entrega.';
+        x.cuotas.forEach((c, i) => c.vto = fechas[i]);
+        aprobar(d, x, cobradoAntes, historico);
+      };
+    };
+    const aprobar = (d, x, cobradoAntes, historico) => {
       const falta = x.capital - x.gastos - saldoCaja();
       if (!historico && falta > 0 && !confirm(`La caja no alcanza: faltan ${plata(falta)}. ¿Entregar igual?`)) return;
       db.prestamos.push({ id: id(), numero: siguiente(db.prestamos), clienteId: d.clienteId, fecha: d.fecha, capital: x.capital, gastos: x.gastos,
         tasa: x.tasa, porCuota: x.porCuota, freq: x.freq, metodo: d.metodo === 'tabla' ? d.tabla || tablas[0][0] : d.metodo, costoAnual: x.costo, cuotas: x.cuotas,
         producto: d.producto.trim(), recargoDia: centavos(d.recargoDia || 0), cobradoAntes, historico });
       terminar('Préstamo registrado.');
-    });
+    };
   },
 
   detalle(pid) {

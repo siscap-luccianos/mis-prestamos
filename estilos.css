@@ -64,6 +64,8 @@ textarea{min-height:120px;resize:vertical;field-sizing:content}
 #traba button{background:#ffffff1a;color:#fff;border:0;border-radius:14px;min-height:56px}.teclas button{font-size:22px}.teclas [data-huella]{font-size:13px}
 #traba button.olvide{background:none;text-decoration:underline;min-height:40px}
 #traba form{display:flex;flex-direction:column;gap:8px;width:min(320px,100%)}#traba input{color:var(--texto);background:var(--caja)}
+.revision .linea{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0;padding:8px 0;border-bottom:1px solid var(--borde)}.revision .linea label{margin:0}.revision .acciones{margin-top:12px}
+form[hidden]{display:none}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}
