@@ -474,7 +474,7 @@ const acciones = {
       : q.abonado ? [`Pago parcial, faltan ${plata(q.saldo)}`, '0.48 0.31 0.03'] : ['Pendiente', '0.48 0.31 0.03'];
     const filas = [['Cuota', `${q.n} de ${p.cuotas.length}`], ['Vence', dia(q.vto)], ['Saldo a pagar', plata(p.anulado ? 0 : e.saldo)],
       ['Cuotas restantes', String(p.anulado ? 0 : e.cuotas.filter(x => x.saldo > 0).length)], ['Estado', ...estado]];
-    abrir(`<div class="compro"><header><b>Mis Préstamos</b>Detalle de cuota · ${dia(hoy())}</header>
+    abrir(`<div class="compro"><header><b>Detalle de cuota</b>${dia(hoy())}</header>
       <div><small>Préstamo</small><strong>${plata(p.capital)}</strong><p><b>${esc(c.nombre)}</b></p>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}</div></div>
       <div class="acciones" style="margin-top:12px"><button data-accion="detalle" data-id="${p.id}">Volver</button><span id="botones-pdf" class="acciones"></span></div>`);
     botonesPdf(`cuota-${q.n}-${normal(c.nombre).replace(/[^a-z0-9]+/g, '-')}.pdf`, { titulo: 'Detalle de cuota', subtitulo: dia(hoy()),
@@ -542,7 +542,7 @@ const acciones = {
     const total = g.importe + (g.recargo || 0);
     const filas = [['Recibido de', c.nombre], ['Medio de pago', g.medio], ['Saldo restante', plata(saldo)]];
     const texto = `Comprobante de pago N.º ${g.numero}\nFecha: ${dia(g.fecha)}\nImporte recibido: ${plata(total)}\n` + filas.map(([a, b]) => `${a}: ${b}`).join('\n');
-    abrir(`<div class="compro"><header><b>Mis Préstamos</b>Comprobante de pago N.º ${g.numero} · ${dia(g.fecha)}</header>
+    abrir(`<div class="compro"><header><b>Comprobante de pago</b>N.º ${g.numero} · ${dia(g.fecha)}</header>
       <div><small>Importe recibido</small><strong>${plata(total)}</strong>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}<footer>Firma</footer></div></div>
       <div class="acciones no-imprimir" style="margin-top:12px"><span id="botones-pdf" class="acciones"></span>
       <a class="boton" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa(c.telefono, texto))}">Enviar por WhatsApp</a><button class="principal" data-accion="cerrar">Listo</button></div>`);

@@ -202,7 +202,7 @@
     const fondo = () => `0.94 0.94 0.93 rg 0 0 595 842 re f\n` + caja(77, 50, 441, 742, 16, '1 1 1');
     const compacto = filas.length > 8;
     const paginas = [];
-    let pag = fondo() + caja(77, 724, 441, 68, 16, VERDE) + `${VERDE} rg 77 724 441 20 re f\n` + txt(109, 752, 'Mis Préstamos', 18, true, '1 1 1');
+    let pag = fondo() + caja(77, 760, 441, 32, 16, VERDE) + `${VERDE} rg 77 760 441 16 re f\n`;
     // Círculo con tilde (pago recibido) o con signo pesos (cuota a pagar).
     pag += caja(109, 660, 44, 44, 22, icono === 'ok' ? '0 0.6 0.35' : VERDE) +
       (icono === 'ok' ? '1 1 1 RG 4 w 1 J 1 j 121 682 m 128 675 l 142 690 l S\n' : txt(124, 673, '$', 24, true, '1 1 1'));
