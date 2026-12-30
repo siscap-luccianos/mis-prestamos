@@ -397,14 +397,17 @@ const acciones = {
     abrir(`<h2>Enviar link</h2><form id="f-link"><div class="campos">
       <label>Cliente (vacío si es nuevo)<input name="cliente" list="clientes-link" autocomplete="off" placeholder="Buscar por nombre"></label>
       <datalist id="clientes-link">${db.clientes.map(c => `<option value="${esc(etiqueta(c))}">`).join('')}</datalist>
-      <label><span id="t-tope"></span><input name="tope" type="number" min="1" step="1" required></label></div>
+      <label><span id="t-tope"></span><input name="tope" inputmode="numeric" autocomplete="off" maxlength="15" required></label></div>
       <p class="nota" id="dato" aria-live="polite"></p>${pie('Crear link')}</form>`);
     const f = $('#f-link'), buscado = () => db.clientes.find(c => etiqueta(c) === f.cliente.value.trim());
     let regla;
+    const soloNumero = v => Number(v.replace(/\D/g, ''));
+    const conFormato = n => n ? plata(n * 100) : '';
+    f.tope.oninput = () => { f.tope.value = conFormato(soloNumero(f.tope.value)); };
     const actualizar = () => {
       const c = buscado(), r = c ? Core.perfil(db, c.id, hoy()) : { tipo: 'nuevo', tope: Core.TOPE_NUEVO };
       regla = { tipo: r.tipo, fijo: r.tipo === 'moras', clienteId: c?.id || '', telefono: c?.telefono || '' };
-      f.tope.value = r.tope / 100;
+      f.tope.value = conFormato(Math.round(r.tope / 100));
       $('#t-tope').textContent = regla.fijo ? 'Monto (él no lo puede cambiar)' : 'Puede pedir hasta';
       $('#dato').textContent = textoPerfil(r);
     };
@@ -413,7 +416,7 @@ const acciones = {
     f.onsubmit = async ev => {
       ev.preventDefault();
       if (f.cliente.value.trim() && !buscado()) { $('#error').textContent = 'Elegí un cliente de la lista o dejalo vacío.'; return; }
-      const tope = Math.round(Number(f.tope.value)), { telefono, ...resto } = regla;
+      const tope = soloNumero(f.tope.value), { telefono, ...resto } = regla;
       if (!(tope > 0)) { $('#error').textContent = 'Poné un monto.'; return; }
       $('button.principal', f).disabled = true;
       try {
