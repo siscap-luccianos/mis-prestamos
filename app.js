@@ -43,8 +43,29 @@ function abrirEnlace(href) {
   a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
   a.click();
 }
+// Descarga directa, sin pasar por la impresora. En el celular además se puede compartir el archivo.
+function botonesPdf(nombre, datos) {
+  const archivo = new File([Core.pdf(datos)], nombre, { type: 'application/pdf' });
+  const bajar = document.createElement('a');
+  bajar.className = 'boton'; bajar.textContent = 'Descargar PDF'; bajar.download = nombre;
+  bajar.href = URL.createObjectURL(archivo);
+  $('#botones-pdf', dlg).append(bajar);
+  if (navigator.canShare?.({ files: [archivo] })) {
+    const compartir = document.createElement('button');
+    compartir.textContent = 'Compartir PDF';
+    compartir.onclick = () => navigator.share({ files: [archivo] }).catch(e => { if (e.name !== 'AbortError') avisar('No se pudo compartir. Usá Descargar PDF.'); });
+    $('#botones-pdf', dlg).append(compartir);
+  }
+}
 let reloj;
-function avisar(t) { $('#aviso').textContent = t; clearTimeout(reloj); reloj = setTimeout(() => $('#aviso').textContent = '', 3500); }
+function avisar(t) {
+  const caja = $('#aviso');
+  caja.popover = 'manual';
+  caja.hidePopover?.();
+  caja.textContent = t;
+  caja.showPopover?.();
+  clearTimeout(reloj); reloj = setTimeout(() => caja.textContent = '', 3500);
+}
 
 const tabla = (cabeza, filas, vacio) => `<div class="tabla">${filas.length
   ? `<table><thead><tr>${cabeza.map(h => `<th class="${/Importe|Saldo|Cuota$|Capital/.test(h) ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table>`
@@ -58,8 +79,19 @@ const chip = e => {
 const titulo = (t, extra = '') => `<div class="titulo"><h1>${t}</h1><div class="acciones">${extra}</div></div>`;
 const buscador = texto => `<input class="buscar" type="search" id="buscar" placeholder="${texto}" aria-label="${texto}">`;
 function filtrar() {
-  const b = $('#buscar');
-  if (b) b.oninput = () => app.querySelectorAll('tbody tr').forEach(tr => tr.hidden = !normal(tr.textContent).includes(normal(b.value)));
+  const b = $('#buscar'), mes = $('#mes');
+  // En Caja y Préstamos se suma lo que queda a la vista.
+  const sumar = () => {
+    const total = $('#total');
+    if (!total) return;
+    const vistas = [...app.querySelectorAll('tbody tr:not([hidden])')];
+    const { uno = 'movimiento', varios = 'movimientos', suma = 'suma' } = total.dataset;
+    total.textContent = `${vistas.length} ${vistas.length === 1 ? uno : varios} · ${suma} ${plata(vistas.reduce((s, tr) => s + Number(tr.dataset.importe), 0))}`;
+  };
+  if (b) b.oninput = () => { app.querySelectorAll('tbody tr').forEach(tr => tr.hidden = !normal(tr.textContent).includes(normal(b.value))); sumar(); };
+  if (mes) mes.onchange = () => { verCaja.mes = mes.value; pintar(); };
+  for (const k of ['desde', 'hasta']) { const f = $('#' + k); if (f) f.onchange = () => { verPrestamos[k] = f.value; pintar(); }; }
+  sumar();
 }
 const normal = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const activos = () => db.prestamos.filter(p => !p.anulado).map(p => ({ p, e: est(p) })).filter(x => x.e.saldo > 0);
@@ -114,12 +146,19 @@ const vistas = {
       tabla(['Nombre', 'Estado', 'Documento', 'Teléfono', 'Garante', 'Saldo', ''], filas.map(x => x.html), soloClientes ? 'No hay clientes en este filtro.' : 'Todavía no hay clientes.');
   },
   prestamos() {
-    return titulo('Préstamos', '<button class="principal" data-accion="nuevo-prestamo">Nuevo préstamo</button>') + buscador('Buscar por cliente, número o situación') +
-      tabla(['N.º', 'Cliente', 'Fecha', 'Capital', 'Saldo', 'Situación', ''], [...db.prestamos].reverse().map(p => {
-        const e = est(p);
-        return `<tr><td>${p.numero}</td><td>${esc(cliente(p.clienteId).nombre)}</td><td>${dia(p.fecha)}</td><td class="num">${plata(p.capital)}</td>
+    const { tipo, desde, hasta } = verPrestamos;
+    const filas = [...db.prestamos].reverse().map(p => ({ p, e: est(p), c: cliente(p.clienteId) }))
+      .filter(({ p, e, c }) => (tipo !== 'mora' || e.situacion === 'mora') && (tipo !== 'negra' || c.negra) && (!desde || p.fecha >= desde) && (!hasta || p.fecha <= hasta));
+    return titulo('Préstamos', '<button class="principal" data-accion="nuevo-prestamo">Nuevo préstamo</button>') +
+      `<div class="filtros">${[['', 'Todos'], ['mora', 'En mora'], ['negra', 'Lista negra']].map(([k, n]) => `<button data-accion="ver-prestamos" data-id="${k}" aria-pressed="${tipo === k}">${n}</button>`).join('')}</div>
+      <div class="fechas"><label>Entregado desde<input type="date" id="desde" value="${desde}"></label><label>Hasta<input type="date" id="hasta" value="${hasta}"></label>
+      ${desde || hasta ? '<button data-accion="sin-fechas">Quitar fechas</button>' : ''}</div>` +
+      buscador('Buscar por cliente, número o situación') + `<p class="nota" id="total" data-uno="préstamo" data-varios="préstamos" data-suma="saldo" aria-live="polite"></p>` +
+      tabla(['N.º', 'Cliente', 'Fecha', 'Capital', 'Saldo', 'Situación', ''], filas.map(({ p, e, c }) => {
+        const saldo = p.anulado ? 0 : e.saldo;
+        return `<tr data-importe="${saldo}"><td>${p.numero}</td><td>${esc(c.nombre)}${c.negra ? ' <span class="chip negra">Lista negra</span>' : ''}</td><td>${dia(p.fecha)}</td><td class="num">${plata(p.capital)}</td>
         <td class="num">${p.anulado ? '-' : plata(e.saldo)}</td><td>${chip(e)}</td><td><button data-accion="detalle" data-id="${p.id}">Ver cuotas</button></td></tr>`;
-      }), 'Todavía no hay préstamos.');
+      }), db.prestamos.length ? 'No hay préstamos con ese filtro.' : 'Todavía no hay préstamos.');
   },
   cobros() {
     return titulo('Cobros') + buscador('Buscar por cliente o recibo') + '<h2>Préstamos con saldo</h2>' +
@@ -134,10 +173,18 @@ const vistas = {
       }), 'Todavía no hay cobros.');
   },
   caja() {
+    const todos = Core.caja(db);
+    const meses = [...new Set(todos.map(m => m.fecha.slice(0, 7)))].sort().reverse();
+    const filas = todos.filter(m => (!verCaja.tipo || Math.sign(m.importe) === Number(verCaja.tipo)) && (!verCaja.mes || m.fecha.startsWith(verCaja.mes)));
+    const nombreMes = k => { const t = new Date(k + '-15T12:00').toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); };
     return titulo('Caja', '<button class="principal" data-accion="movimiento">Nuevo movimiento</button>') +
       `<div class="tarjetas">${tarjeta('Saldo actual', plata(saldoCaja()))}</div>
-      <p class="nota">Cargá primero tu dinero inicial como un ingreso. Los préstamos y cobros se anotan solos.</p>` +
-      tabla(['Fecha', 'Concepto', 'Importe'], Core.caja(db).map(m => `<tr><td>${dia(m.fecha)}</td><td>${esc(m.concepto)}</td><td class="num">${plata(m.importe)}</td></tr>`), 'Sin movimientos.');
+      <p class="nota">Cargá primero tu dinero inicial como un ingreso. Los préstamos y cobros se anotan solos.</p>
+      <div class="filtros">${[['', 'Todos'], ['1', 'Ingresos'], ['-1', 'Egresos']].map(([k, n]) => `<button data-accion="ver-caja" data-id="${k}" aria-pressed="${verCaja.tipo === k}">${n}</button>`).join('')}
+        <select id="mes" aria-label="Mes"><option value="">Todos los meses</option>${meses.map(k => `<option value="${k}" ${verCaja.mes === k ? 'selected' : ''}>${nombreMes(k)}</option>`).join('')}</select></div>` +
+      buscador('Buscar por nombre, concepto o fecha') +
+      `<p class="nota" id="total" aria-live="polite"></p>` +
+      tabla(['Fecha', 'Concepto', 'Importe'], filas.map(m => `<tr data-importe="${m.importe}"><td>${dia(m.fecha)}</td><td>${esc(m.concepto)}</td><td class="num">${plata(m.importe)}</td></tr>`), todos.length ? 'No hay movimientos con ese filtro.' : 'Sin movimientos.');
   },
   tabla() {
     return titulo('Tabla de cuotas') + `<p class="nota">Total a devolver por cada ${plata(BASE)} prestados. Para otros montos se calcula en proporción. Dejá vacío lo que no ofrecés.</p>` +
@@ -210,6 +257,8 @@ function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
 
 let pendientes = null;
 let soloClientes = '';
+const verCaja = { tipo: '', mes: '' };
+const verPrestamos = { tipo: '', desde: '', hasta: '' };
 const enLista = c => `${c.nombre} está en tu lista negra${c.negra.motivo ? ': ' + c.negra.motivo : ''}.`;
 function textoPerfil(r) {
   if (r.tipo === 'nuevo') return 'Cliente nuevo, sin historial.';
@@ -263,7 +312,7 @@ const acciones = {
       ${campo('Nombre y apellido', 'nombre', c.nombre, 'required')}${campo('Documento', 'documento', c.documento)}
       ${campo('Teléfono', 'telefono', c.telefono)}${campo('Dirección', 'direccion', c.direccion)}</div>
       <h2>Garante (opcional)</h2><div class="campos">${campo('Nombre', 'gnombre', c.garante?.nombre)}${campo('Documento', 'gdocumento', c.garante?.documento)}${campo('Teléfono', 'gtelefono', c.garante?.telefono)}</div>
-      <label>Notas<textarea name="notas" rows="2">${esc(c.notas)}</textarea></label>
+      <label>Notas<textarea name="notas" rows="5">${esc(c.notas)}</textarea></label>
       ${cid ? `<label style="margin-top:12px">Si está repetido, pasar sus préstamos a este cliente y borrar esta ficha<input name="unir" list="otros" placeholder="Escribí para buscar" autocomplete="off"></label>
       <datalist id="otros">${db.clientes.filter(x => x.id !== cid).map(x => `<option value="${esc(etiqueta(x))}">`).join('')}</datalist>` : ''}
       ${cid ? `<div class="ficha-acciones">${c.negra ? `<p class="error">${esc(enLista(c))} Desde el ${dia(c.negra.fecha)}.</p>` : ''}
@@ -309,13 +358,16 @@ const acciones = {
   },
   'eliminar-cliente'(cid) {
     const c = cliente(cid);
-    if (db.prestamos.some(p => p.clienteId === cid)) return avisar('Tiene préstamos cargados: no se puede eliminar. Podés ponerlo en la lista negra.');
+    if (db.prestamos.some(p => p.clienteId === cid)) return $('#error', dlg).textContent = 'No se puede eliminar porque tiene préstamos cargados. Podés ponerlo en la lista negra.';
     if (!confirm(`¿Eliminar a ${c.nombre}? No se puede deshacer.`)) return;
     db.clientes = db.clientes.filter(x => x.id !== cid);
     db.borrados = { ...db.borrados, [cid]: true };
     terminar('Cliente eliminado.');
   },
   filtro(k) { soloClientes = k; pintar(); },
+  'ver-caja'(k) { verCaja.tipo = k; pintar(); },
+  'ver-prestamos'(k) { verPrestamos.tipo = k; pintar(); },
+  'sin-fechas'() { verPrestamos.desde = verPrestamos.hasta = ''; pintar(); },
 
   'nuevo-prestamo'() {
     if (!db.clientes.length) { avisar('Primero cargá un cliente.'); return acciones.cliente(); }
@@ -399,7 +451,10 @@ const acciones = {
       ${tabla(['Cuota N.º', 'Vence', 'Importe', 'Saldo', 'Estado'], e.cuotas.map(q => `<tr><td>${q.n}</td><td>${dia(q.vto)}</td><td class="num">${plata(q.importe)}</td><td class="num">${plata(q.saldo)}</td>
         <td>${p.anulado ? '-' : q.saldo === 0 ? 'Pagada' : q.atraso ? `<span class="chip mora">Vencida</span>` : q.abonado ? 'Pago parcial' : 'Pendiente'}</td></tr>`), '')}
       <div class="acciones no-imprimir" style="margin-top:12px">${!p.anulado && !db.pagos.some(g => g.prestamoId === p.id && !g.anulado) ? `<button class="peligro" data-accion="anular-prestamo" data-id="${p.id}">Anular préstamo</button>` : ''}
-      <button data-accion="imprimir">Imprimir</button><button data-accion="cerrar">Cerrar</button></div>`);
+      <span id="botones-pdf" class="acciones"></span><button data-accion="cerrar">Cerrar</button></div>`);
+    botonesPdf(`prestamo-${p.numero}.pdf`, { titulo: `Préstamo N.º ${p.numero}`, subtitulo: c.nombre,
+      destacado: ['Saldo', plata(p.anulado ? 0 : e.saldo)],
+      filas: e.cuotas.map(q => [`Cuota ${q.n} · vence ${dia(q.vto)} · ${plata(q.importe)}`, p.anulado ? 'Anulado' : q.saldo === 0 ? 'Pagada' : `Debe ${plata(q.saldo)}${q.atraso ? ' (vencida)' : ''}`]) });
   },
 
   cobrar(pid) {
@@ -428,19 +483,25 @@ const acciones = {
     // Saldo tal como quedó después de este recibo.
     const saldo = p.cuotas.reduce((s, q) => s + q.importe, 0) - (p.cobradoAntes || 0) - db.pagos.filter(x => x.prestamoId === p.id && !x.anulado && x.numero <= g.numero).reduce((s, x) => s + x.importe, 0);
     const total = g.importe + (g.recargo || 0);
-    const proxima = est(p).proxima;
-    const filas = [['Recibido de', c.nombre], c.documento && ['Documento', c.documento], p.producto && ['Producto', p.producto], ['Préstamo', 'N.º ' + p.numero],
-      ['Medio de pago', g.medio], g.recargo && ['Recargo incluido', plata(g.recargo)], ['Saldo restante', plata(saldo)], proxima && ['Próximo vencimiento', dia(proxima.vto)]].filter(Boolean);
+    const filas = [['Recibido de', c.nombre], ['Medio de pago', g.medio], ['Saldo restante', plata(saldo)]];
     const texto = `Comprobante de pago N.º ${g.numero}\nFecha: ${dia(g.fecha)}\nImporte recibido: ${plata(total)}\n` + filas.map(([a, b]) => `${a}: ${b}`).join('\n');
     abrir(`<div class="compro"><header><b>Mis Préstamos</b>Comprobante de pago N.º ${g.numero} · ${dia(g.fecha)}</header>
       <div><small>Importe recibido</small><strong>${plata(total)}</strong>${filas.map(([a, b]) => `<p><span>${a}</span><b>${esc(b)}</b></p>`).join('')}<footer>Firma</footer></div></div>
-      <div class="acciones no-imprimir" style="margin-top:12px"><button data-accion="imprimir">Imprimir o PDF</button>
+      <div class="acciones no-imprimir" style="margin-top:12px"><span id="botones-pdf" class="acciones"></span>
       <a class="boton" target="_blank" rel="noopener noreferrer" href="${esc(enlaceWa(c.telefono, texto))}">Enviar por WhatsApp</a><button class="principal" data-accion="cerrar">Listo</button></div>`);
+    botonesPdf(`comprobante-${g.numero}.pdf`, { titulo: `Comprobante de pago N.º ${g.numero}`, subtitulo: dia(g.fecha),
+      destacado: ['Importe recibido', plata(total)], filas, firma: true });
   },
 
   aviso(pid) {
     const p = db.prestamos.find(x => x.id === pid), e = est(p), c = cliente(p.clienteId), h = hoy();
-    if (!Core.waNumero(c.telefono)) { avisar('Falta un celular válido: característica y número, 10 dígitos.'); return acciones.cliente(c.id); }
+    if (!Core.waNumero(c.telefono)) {
+      acciones.cliente(c.id);
+      // Arriba de la ficha, para que se lea sin bajar.
+      $('h2', dlg).insertAdjacentHTML('afterend', '<p class="error">Para avisarle falta su celular: característica y número, 10 dígitos. Cargalo, guardá y tocá Avisar de nuevo.</p>');
+      $('[name=telefono]', dlg).focus();
+      return;
+    }
     const q = e.proxima, debe = e.cuotas.filter(x => x.vto <= h).reduce((s, x) => s + x.saldo, 0);
     const vencidas = e.cuotas.filter(x => x.atraso > 0).length;
     const que = vencidas > 1 ? `tenés ${vencidas} cuotas pendientes por ${plata(debe)}; la más antigua venció el ${dia(q.vto)}`
@@ -566,7 +627,6 @@ const acciones = {
     if (!confirm(`¿Anular el préstamo N.º ${p.numero}? Se quita también su salida de caja.`)) return;
     p.anulado = true; terminar('Préstamo anulado.');
   },
-  imprimir: () => window.print(),
   exportar() {
     db.respaldo = hoy(); guardar();
     const a = document.createElement('a');

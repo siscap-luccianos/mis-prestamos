@@ -35,6 +35,10 @@ label{display:block;font-size:13px;color:var(--suave)}
 .solicitud{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;background:var(--caja);margin-bottom:8px;padding:14px}
 .solicitud.nueva{border-left:4px solid var(--oro)}.solicitud b,.solicitud small{display:block}.solicitud small{color:var(--suave)}
 .chip.oro{background:var(--oro);color:var(--sobre-oro)}
+textarea{min-height:120px;resize:vertical;field-sizing:content}
+#aviso{inset:auto;bottom:16px;left:50%;margin:0;border:0;max-width:92vw;width:max-content}
+.filtros select{width:auto}
+.fechas{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px}.fechas label{flex:1 1 140px;max-width:200px;margin:0}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}

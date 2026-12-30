@@ -89,11 +89,16 @@
   // La caja se deriva de préstamos, pagos y movimientos manuales.
   function caja(db) {
     const movs = [];
+    // Con el nombre en el concepto, en Caja se puede buscar por cliente.
+    const de = prestamoId => {
+      const p = db.prestamos.find(x => x.id === prestamoId), c = p && (db.clientes || []).find(x => x.id === p.clienteId);
+      return c ? ' · ' + c.nombre : '';
+    };
     // Los cargados como "en curso" no mueven caja: la plata salió antes de usar la app.
     db.prestamos.filter(p => !p.anulado && !p.historico).forEach(p =>
-      movs.push({ fecha: p.fecha, concepto: (p.producto ? 'Compra de ' + p.producto + ', venta' : 'Préstamo') + ' N.º ' + p.numero, importe: -(p.capital - p.gastos) }));
+      movs.push({ fecha: p.fecha, concepto: (p.producto ? 'Compra de ' + p.producto + ', venta' : 'Préstamo') + ' N.º ' + p.numero + de(p.id), importe: -(p.capital - p.gastos) }));
     db.pagos.filter(p => !p.anulado).forEach(p =>
-      movs.push({ fecha: p.fecha, concepto: 'Cobro, recibo ' + p.numero, importe: p.importe + (p.recargo || 0) }));
+      movs.push({ fecha: p.fecha, concepto: 'Cobro, recibo ' + p.numero + de(p.prestamoId), importe: p.importe + (p.recargo || 0) }));
     db.movimientos.forEach(m => movs.push({ ...m }));
     return movs.sort((a, b) => b.fecha.localeCompare(a.fecha));
   }
@@ -182,6 +187,33 @@
   // Dirección del script de Google. Al estar acá, el link del formulario solo lleva el código.
   const GOOGLE = 'https://script.google.com/macros/s/AKfycbx_Z6-bWBM720xnXGLLhKf7LKfUjYu6lGSc6L53EJXC626RpQEz9Tmt6HNnPphK3SLKcw/exec';
 
-  const api = { GOOGLE, perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
+  // PDF A4 sin librerías: encabezado, importe destacado y filas [izquierda, derecha].
+  function pdf({ titulo, subtitulo, destacado, filas, firma }) {
+    // Las fuentes básicas de PDF usan Latin-1: un carácter es un byte.
+    const limpio = s => String(s).replace(/\u00a0|\u202f/g, ' ').replace(/[^\x20-\x7e\xa1-\xff]/g, '?').replace(/[\\()]/g, '\\$&');
+    const txt = (x, y, s, tam = 12, negrita = false, color = '0.08 0.13 0.11') => `BT /F${negrita ? 2 : 1} ${tam} Tf ${color} rg ${x} ${y} Td (${limpio(s)}) Tj ET\n`;
+    const paginas = [];
+    let pag = `0.059 0.239 0.188 rg 0 752 595 90 re f\n` + txt(50, 800, 'Mis Préstamos', 20, true, '1 1 1') + txt(50, 776, `${titulo} · ${subtitulo}`, 12, false, '1 1 1'), y = 710;
+    if (destacado) { pag += txt(50, y, destacado[0], 11, false, '0.37 0.42 0.39') + txt(50, y - 34, destacado[1], 30, true); y -= 80; }
+    for (const [a, b] of filas) {
+      if (y < 110) { paginas.push(pag); pag = ''; y = 790; }
+      pag += txt(50, y, a) + txt(300, y, b, 12, true) + `0.89 0.88 0.83 RG 50 ${y - 8} m 545 ${y - 8} l S\n`;
+      y -= 26;
+    }
+    if (firma) pag += `0.37 0.42 0.39 RG 350 60 m 545 60 l S\n` + txt(430, 45, 'Firma', 10);
+    paginas.push(pag);
+    const fuente = n => `<< /Type /Font /Subtype /Type1 /BaseFont /${n} /Encoding /WinAnsiEncoding >>`;
+    const obj = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${paginas.length} /Kids [${paginas.map((_, i) => `${5 + i * 2} 0 R`).join(' ')}] >>`,
+      fuente('Helvetica'), fuente('Helvetica-Bold')];
+    paginas.forEach((c, i) => obj.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`,
+      `<< /Length ${c.length} >>\nstream\n${c}endstream`));
+    let out = '%PDF-1.4\n';
+    const pos = obj.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return p; });
+    const xref = out.length;
+    out += `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${pos.map(p => String(p).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    return Uint8Array.from(out, ch => ch.charCodeAt(0));
+  }
+
+  const api = { pdf, GOOGLE, perfil, TOPE_NUEVO, FREQ, vencimientos, plan, costoAnual, estado, caja, waNumero, fusionar };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

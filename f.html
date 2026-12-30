@@ -11,7 +11,7 @@
 main{max-width:480px}header{background:var(--acento);color:#fff}
 label{margin-bottom:10px}
 .foto{border:2px dashed var(--oro);border-radius:12px;background:var(--caja);padding:14px;margin-bottom:10px}
-.foto.ok{border:2px solid var(--acento);background:var(--bienf)}
+.foto.falta{border-color:#A32D2D}.foto.ok{border:2px solid var(--acento);background:var(--bienf)}
 .foto p{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 10px;min-height:40px}
 .foto img{width:56px;height:40px;object-fit:cover;border-radius:6px}
 .pdf{border:1px solid var(--acento);border-radius:6px;padding:8px 12px;font-weight:600;font-size:13px}
@@ -41,15 +41,15 @@ label{margin-bottom:10px}
   <label>Nombre del garante (si tenés)<input name="garante" maxlength="100"></label>
   <label>Celular del garante<input name="garanteTelefono" type="tel" maxlength="30"></label>
   <h2>Fotos</h2>
-  <div class="foto" data-nombre="frente"><p><span>DNI, frente</span></p><div class="opciones">
+  <div class="foto" data-nombre="frente"><p><span>DNI, frente (obligatorio)</span></p><div class="opciones">
     <label>Sacar foto<input type="file" accept="image/*" capture="environment" data-foto="frente" aria-label="Sacar foto: DNI, frente"></label>
     <label>Adjuntar<input type="file" accept="image/*,application/pdf" data-foto="frente" aria-label="Adjuntar: DNI, frente"></label>
   </div></div>
-  <div class="foto" data-nombre="dorso"><p><span>DNI, dorso</span></p><div class="opciones">
+  <div class="foto" data-nombre="dorso"><p><span>DNI, dorso (obligatorio)</span></p><div class="opciones">
     <label>Sacar foto<input type="file" accept="image/*" capture="environment" data-foto="dorso" aria-label="Sacar foto: DNI, dorso"></label>
     <label>Adjuntar<input type="file" accept="image/*,application/pdf" data-foto="dorso" aria-label="Adjuntar: DNI, dorso"></label>
   </div></div>
-  <div class="foto" data-nombre="servicio"><p><span>Boleta de un servicio</span></p><div class="opciones">
+  <div class="foto" data-nombre="servicio"><p><span>Boleta de un servicio (obligatorio)</span></p><div class="opciones">
     <label>Sacar foto<input type="file" accept="image/*" capture="environment" data-foto="servicio" aria-label="Sacar foto: Boleta de un servicio"></label>
     <label>Adjuntar<input type="file" accept="image/*,application/pdf" data-foto="servicio" aria-label="Adjuntar: Boleta de un servicio"></label>
   </div></div>
@@ -138,7 +138,9 @@ f.onsubmit = async ev => {
   d.monto = numero(d.monto);
   if (tope && !(d.monto > 0 && d.monto <= tope)) return error.textContent = `Poné un monto de hasta ${pesos(tope)}.`;
   if (['nombre', 'documento', 'telefono', 'direccion'].some(k => !d[k].trim())) return error.textContent = 'Completá nombre, DNI, celular y dirección.';
-  if (!fotos.frente || !fotos.dorso || !fotos.servicio) return error.textContent = 'Faltan fotos: DNI frente, dorso y un servicio.';
+  const faltan = [['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'boleta de un servicio']].filter(([k]) => !fotos[k]);
+  document.querySelectorAll('.foto').forEach(x => x.classList.toggle('falta', faltan.some(([k]) => k === x.dataset.nombre)));
+  if (faltan.length) return error.textContent = 'Falta adjuntar: ' + faltan.map(x => x[1]).join(', ') + '.';
   if (!d.acepta) return error.textContent = 'Para enviar tenés que aceptar la autorización.';
   const b = document.getElementById('enviar');
   b.disabled = true; b.textContent = 'Enviando…'; error.textContent = '';
