@@ -66,6 +66,10 @@ textarea{min-height:120px;resize:vertical;field-sizing:content}
 #traba form{display:flex;flex-direction:column;gap:8px;width:min(320px,100%)}#traba input{color:var(--texto);background:var(--caja)}
 .revision .linea{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0;padding:8px 0;border-bottom:1px solid var(--borde)}.revision .linea label{margin:0}.revision .acciones{margin-top:12px}
 form[hidden]{display:none}
+.alerta{background:#fcebeb;color:#791f1f;border-radius:10px;padding:10px 12px;font-weight:600}
+.ingreso{background:var(--acento);color:#fff;border-radius:16px;padding:16px 18px}.ingreso b{display:block;font:500 34px var(--serif)}
+.selector-dia{display:flex;gap:8px;margin:12px 0 8px}.selector-dia input{flex:1;min-width:0;text-align:center}.selector-dia button{width:48px;font-size:22px;padding:0}
+.del-dia{display:flex;justify-content:space-between;margin:12px 2px 6px;font-weight:600}
 .ficha-acciones{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.ficha-acciones p{width:100%}
 .error{color:var(--mal);min-height:1.5em;margin:4px 0}
 .nota{color:var(--suave);font-size:13px}

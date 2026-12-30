@@ -25,6 +25,7 @@ const formaDe = p => db.tablas[p.metodo]?.nombre || ({ manual: 'cuota acordada',
 const siguiente = lista => lista.reduce((a, x) => Math.max(a, x.numero), 0) + 1;
 const cliente = i => db.clientes.find(c => c.id === i);
 const est = p => Core.estado(p, db.pagos, hoy());
+const correr = (fecha, dias) => new Date(Date.parse(fecha) + dias * 864e5).toISOString().slice(0, 10);
 const saldoCaja = () => Core.caja(db).reduce((a, m) => a + m.importe, 0);
 
 function guardarLocal() {
@@ -101,6 +102,8 @@ function filtrar() {
     sumar();
   };
   if (mes) mes.onchange = () => { verCaja.mes = mes.value; pintar(); };
+  const elegido = $('#dia-caja');
+  if (elegido) elegido.onchange = () => { verCaja.dia = elegido.value; pintar(); };
   for (const k of ['desde', 'hasta']) { const f = $('#' + k); if (f) f.onchange = () => { verPrestamos[k] = f.value; pintar(); }; }
   sumar();
 }
@@ -216,8 +219,18 @@ const vistas = {
     const meses = [...new Set(todos.map(m => m.fecha.slice(0, 7)))].sort().reverse();
     const filas = todos.filter(m => (!verCaja.tipo || Math.sign(m.importe) === Number(verCaja.tipo)) && (!verCaja.mes || m.fecha.startsWith(verCaja.mes)));
     const nombreMes = k => { const t = new Date(k + '-15T12:00').toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); };
+    // Ingreso = lo que te pagaron. La plata que cargás a mano solo cuenta en el saldo.
+    const fecha = verCaja.dia || hoy(), mesVisto = fecha.slice(0, 7), sumar = l => l.reduce((s, g) => s + g.importe + (g.recargo || 0), 0);
+    const cobros = db.pagos.filter(g => !g.anulado && g.fecha.startsWith(mesVisto)), delDia = cobros.filter(g => g.fecha === fecha);
+    const quien = g => { const p = db.prestamos.find(x => x.id === g.prestamoId); return (p && cliente(p.clienteId)?.nombre) || 'Cliente'; };
     return titulo('Caja', '<button class="principal" data-accion="movimiento">Nuevo movimiento</button>') +
-      `<div class="tarjetas">${tarjeta('Saldo actual', plata(saldoCaja()))}</div>
+      `<div class="ingreso"><span>${mesVisto === hoy().slice(0, 7) ? 'Ingresó en el mes' : 'Ingresó en ' + nombreMes(mesVisto).toLowerCase()}</span><b>${plata(sumar(cobros))}</b></div>
+      <div class="selector-dia"><button data-accion="mover-dia" data-id="-1" aria-label="Día anterior">‹</button><input type="date" id="dia-caja" value="${fecha}" aria-label="Día"><button data-accion="mover-dia" data-id="1" aria-label="Día siguiente">›</button></div>
+      <div class="filtros">${[['0', 'Hoy'], ['-1', 'Ayer']].map(([k, n]) => `<button data-accion="ir-dia" data-id="${k}" aria-pressed="${fecha === correr(hoy(), Number(k))}">${n}</button>`).join('')}</div>
+      <p class="del-dia"><span>Ingresó ese día</span><b>${plata(sumar(delDia))}</b></p>
+      ${delDia.length ? `<div class="lista-panel">${delDia.map(g => `<button class="fila" data-accion="recibo" data-id="${g.id}"><span class="quien">${esc(quien(g))}<small>Cuota · ${esc(g.medio || '')}</small></span><span class="monto">${plata(g.importe + (g.recargo || 0))}</span></button>`).join('')}</div>` : '<p class="vacio">Ese día no hubo cobros.</p>'}
+      <h2>Saldo y movimientos</h2>
+      <div class="tarjetas">${tarjeta('Saldo actual', plata(saldoCaja()))}</div>
       <p class="nota">Cargá primero tu dinero inicial como un ingreso. Los préstamos y cobros se anotan solos.</p>
       <div class="filtros">${[['', 'Todos'], ['1', 'Ingresos'], ['-1', 'Egresos']].map(([k, n]) => `<button data-accion="ver-caja" data-id="${k}" aria-pressed="${verCaja.tipo === k}">${n}</button>`).join('')}
         <select id="mes" aria-label="Mes"><option value="">Todos los meses</option>${meses.map(k => `<option value="${k}" ${verCaja.mes === k ? 'selected' : ''}>${nombreMes(k)}</option>`).join('')}</select></div>` +
@@ -315,8 +328,9 @@ function pedirBorrado(encabezado, prestamos, clienteId) {
 function terminar(texto) { if (guardar()) avisar(texto); cerrar(); pintar(); }
 
 let pendientes = null;
+let rechazadas = [], verRechazadas = false;
 let soloClientes = '';
-const verCaja = { tipo: '', mes: '' };
+const verCaja = { tipo: '', mes: '', dia: '' };
 const verPrestamos = { tipo: '', desde: '', hasta: '' };
 const enLista = c => `${c.nombre} está en tu lista negra${c.negra.motivo ? ': ' + c.negra.motivo : ''}.`;
 function textoPerfil(r) {
@@ -350,6 +364,15 @@ function pedido(s) {
     (comoPaga(s) ? `<p><b>Quiere pagar: ${comoPaga(s)}.</b></p>` : '') +
     (c?.negra ? `<p class="error">${esc(enLista(c))}</p>` : c ? `<p class="${r.tipo === 'moras' ? 'error' : 'nota'}">Ya es cliente: ${esc(c.nombre)}. ${esc(textoPerfil(r))}</p>` : '<p class="nota">Cliente nuevo.</p>');
 }
+// Un rechazo anterior de la misma persona: se reconoce por DNI o celular.
+const rechazoPrevio = s => {
+  const dni = limpio(s.documento), tel = Core.waNumero(s.telefono);
+  for (const r of [...rechazadas].reverse()) {
+    if (r.id === s.id) continue;
+    const por = [dni && limpio(r.documento) === dni && 'el DNI', tel && Core.waNumero(r.telefono) === tel && 'el celular'].filter(Boolean);
+    if (por.length) return { fecha: dia((r.resuelta || r.fecha).slice(0, 10)), por: por.join(' y ') };
+  }
+};
 let errorSolicitudes = '', traidas = 0;
 const esNueva = s => !db.vistas?.[s.id];
 const cuando = s => s.fecha.slice(0, 10) === hoy() ? 'hoy' : dia(s.fecha.slice(0, 10));
@@ -363,13 +386,20 @@ function dibujarSolicitudes() {
   const caja = $('#solicitudes');
   if (!caja) return;
   if (errorSolicitudes) caja.innerHTML = `<p class="error">${esc(errorSolicitudes)}</p>`;
-  else if (pendientes) caja.innerHTML = [...pendientes].reverse().map(s => `<button class="solicitud ${esNueva(s) ? 'nueva' : ''}" data-accion="ver" data-id="${esc(s.id)}">
-    <span><b>${esc(s.nombre)}</b><small>${Number(s.monto) ? 'Pide ' + plata(Number(s.monto) * 100) + ' · ' : ''}${cuando(s)}</small></span><span class="chip ${esNueva(s) ? 'oro' : ''}">${esNueva(s) ? 'Nueva' : 'Vista'}</span></button>`).join('') || '<p class="vacio">No hay solicitudes pendientes.</p>';
+  else if (pendientes) {
+    const lista = verRechazadas ? rechazadas : pendientes;
+    const chip = s => verRechazadas ? '<span class="chip mora">Rechazado</span>' : rechazoPrevio(s) ? '<span class="chip mora">Ya rechazado</span>'
+      : `<span class="chip ${esNueva(s) ? 'oro' : ''}">${esNueva(s) ? 'Nueva' : 'Vista'}</span>`;
+    caja.innerHTML = `<div class="filtros">${[['', 'Pendientes', pendientes.length], ['si', 'Rechazados', rechazadas.length]].map(([k, t, n]) => `<button data-accion="ver-solicitudes" data-id="${k}" aria-pressed="${verRechazadas === !!k}">${t}${n ? ' · ' + n : ''}</button>`).join('')}</div>` +
+      ([...lista].reverse().map(s => `<button class="solicitud ${!verRechazadas && esNueva(s) ? 'nueva' : ''}" data-accion="ver" data-id="${esc(s.id)}">
+    <span><b>${esc(s.nombre)}</b><small>${Number(s.monto) ? 'Pide ' + plata(Number(s.monto) * 100) + ' · ' : ''}${cuando(s)}</small></span>${chip(s)}</button>`).join('') ||
+      `<p class="vacio">${verRechazadas ? 'No rechazaste ninguna solicitud.' : 'No hay solicitudes pendientes.'}</p>`);
+  }
 }
 async function traerSolicitudes() {
   if (!Hoja.config) return;
   traidas = Date.now();
-  try { pendientes = (await Hoja.api('solicitudes')).lista; errorSolicitudes = ''; }
+  try { const r = await Hoja.api('solicitudes'); pendientes = r.lista; rechazadas = r.rechazadas || []; errorSolicitudes = ''; }
   catch (e) { errorSolicitudes = e.message; }
   dibujarSolicitudes();
 }
@@ -437,6 +467,8 @@ const acciones = {
     terminar('Cliente eliminado.');
   },
   filtro(k) { soloClientes = k; pintar(); },
+  'mover-dia'(k) { verCaja.dia = correr(verCaja.dia || hoy(), Number(k)); pintar(); },
+  'ir-dia'(k) { verCaja.dia = correr(hoy(), Number(k)); pintar(); },
   'ver-caja'(k) { verCaja.tipo = k; pintar(); },
   'ver-prestamos'(k) { verPrestamos.tipo = k; pintar(); },
   'sin-fechas'() { verPrestamos.desde = verPrestamos.hasta = ''; pintar(); },
@@ -741,12 +773,16 @@ const acciones = {
   copiar() { navigator.clipboard.writeText($('#enlace').value).then(() => avisar('Link copiado.'), () => $('#enlace').select()); },
 
   ver(sid) {
+    const rechazada = rechazadas.find(x => x.id === sid);
+    if (rechazada) return abrir(`<h2>${esc(rechazada.nombre)}</h2>${pedido(rechazada)}<p class="nota">DNI ${esc(rechazada.documento)} · ${esc(rechazada.telefono)}<br>${esc(rechazada.direccion)}<br>Garante: ${esc(rechazada.garante || 'sin garante')} ${esc(rechazada.garanteTelefono)}<br>Rechazado: ${dia((rechazada.resuelta || rechazada.fecha).slice(0, 10))}</p>
+      <p class="nota">Las fotos están en la papelera de tu Drive.</p><div class="acciones"><button data-accion="cerrar">Cerrar</button><button class="principal" data-accion="reabrir" data-id="${esc(sid)}">Volver a pendientes</button></div>`);
     const s = pendientes?.find(x => x.id === sid);
     if (!s) return cerrar();
+    const antes = rechazoPrevio(s);
     if (esNueva(s)) { db.vistas = { ...db.vistas, [sid]: true }; guardar(); dibujarSolicitudes(); }
-    abrir(`<h2>${esc(s.nombre)}</h2>${pedido(s)}<p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado: ${cuando(s)}</p>
+    abrir(`<h2>${esc(s.nombre)}</h2>${antes ? `<p class="alerta">Atención: ya lo rechazaste el ${antes.fecha}. Coincide ${antes.por}.</p>` : ''}${pedido(s)}<p class="nota">DNI ${esc(s.documento)} · ${esc(s.telefono)}<br>${esc(s.direccion)}<br>Garante: ${esc(s.garante || 'sin garante')} ${esc(s.garanteTelefono)}<br>Enviado: ${cuando(s)}</p>
       <div class="minis">${[['frente', 'DNI frente'], ['dorso', 'DNI dorso'], ['servicio', 'Servicio']].map(([k, t]) => `<button data-accion="foto" data-id="${esc(s.id)}:${k}">${t}</button>`).join('')}</div>
-      <div class="acciones"><button data-accion="cerrar">Cerrar</button><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button>${fichaDe(s)?.negra ? '' : `<button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">Aprobar</button>`}</div>`);
+      <div class="acciones"><button data-accion="cerrar">Cerrar</button><button class="peligro" data-accion="rechazar" data-id="${esc(s.id)}">Rechazar</button>${fichaDe(s)?.negra ? '' : `<button class="principal" data-accion="aprobar" data-id="${esc(s.id)}">${antes ? 'Aprobar igual' : 'Aprobar'}</button>`}</div>`);
   },
 
   async foto(ref) {
@@ -783,9 +819,15 @@ const acciones = {
   async rechazar(sid) {
     if (!confirm('¿Rechazar la solicitud? Las fotos van a la papelera de tu Drive.')) return;
     cerrar();
-    try { await Hoja.api('resolver', { id: sid, estado: 'rechazada' }); pendientes = pendientes.filter(x => x.id !== sid); avisar('Solicitud rechazada.'); }
+    try { await Hoja.api('resolver', { id: sid, estado: 'rechazada' }); pendientes = pendientes.filter(x => x.id !== sid); await traerSolicitudes(); avisar('Solicitud rechazada.'); }
     catch (e) { avisar(e.message); }
     pintar();
+  },
+  'ver-solicitudes'(k) { verRechazadas = !!k; dibujarSolicitudes(); },
+  async reabrir(sid) {
+    cerrar();
+    try { await Hoja.api('resolver', { id: sid, estado: 'pendiente' }); verRechazadas = false; await traerSolicitudes(); avisar('Volvió a pendientes.'); }
+    catch (e) { avisar(e.message); }
   },
   sincronizar: async () => { await Hoja.sincronizar(); avisar(Hoja.mensaje || 'Sincronizado.'); },
   pin() {
